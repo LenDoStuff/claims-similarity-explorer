@@ -1,20 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import sys
-from pathlib import Path
 
+from src.config import AppConfig, get_embedding_model
+from src.indexing import build_index_from_snowflake
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 
 def main() -> None:
     args = parse_args()
-
-    from src.config import AppConfig, get_embedding_model
-    from src.indexing import build_index_from_snowflake
-
     config = AppConfig.from_app_config()
     model_config = get_embedding_model(args.model_key or config.model_key)
     result = build_index_from_snowflake(

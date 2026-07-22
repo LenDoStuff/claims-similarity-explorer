@@ -1,8 +1,10 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.pytest_tmp_pattern/
 .mypy_cache/
 .ruff_cache/
+.cache/
 .venv/
 venv/
 env/
@@ -14,6 +16,7 @@ chroma_db/
 artifacts/*
 !artifacts/.gitkeep
 logs/
+.demo/
 
 models/embeddings/*
 !models/embeddings/multilingual-e5-small/

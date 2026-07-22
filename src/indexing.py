@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 
 from src.chroma_store import get_existing_collection, reset_collection, upsert_records
-from src.config import AppConfig, EmbeddingModelConfig, versioned_collection_name
+from src.config import AppConfig, ModelConfig, versioned_collection_name
 from src.diagnostics import read_json, write_json
 from src.text_preprocessing import prepare_claim_records
 
@@ -25,7 +25,7 @@ class IndexBuildResult:
 
 def build_index_from_snowflake(
     config: AppConfig,
-    model_config: EmbeddingModelConfig,
+    model_config: ModelConfig,
     *,
     limit: int | None = None,
     batch_size: int = 64,
@@ -49,7 +49,7 @@ def build_index_from_snowflake(
 
 def build_index_from_frame(
     config: AppConfig,
-    model_config: EmbeddingModelConfig,
+    model_config: ModelConfig,
     frame: pd.DataFrame,
     *,
     source: str,
@@ -57,13 +57,7 @@ def build_index_from_frame(
     batch_size: int = 64,
     chroma_batch_size: int = 500,
 ) -> IndexBuildResult:
-    records, diagnostics = prepare_claim_records(
-        frame,
-        config.columns,
-        model_name=model_config.repo_id,
-        model_path=str(model_config.model_dir),
-        embedding_version=config.embedding_version,
-    )
+    records, diagnostics = prepare_claim_records(frame, config.columns)
     if not records:
         raise RuntimeError("No claims with non-empty descriptions were available to index.")
 
@@ -108,7 +102,7 @@ def build_index_from_frame(
 
     from src.embeddings import load_embedding_model
 
-    model = load_embedding_model(str(model_config.model_dir), model_config.repo_id)
+    model = load_embedding_model(str(model_config.model_dir))
     embeddings = model.encode_passages([record["document"] for record in records], batch_size=batch_size)
     collection = reset_collection(config.chroma_dir, collection_name)
     upsert_records(collection, records, embeddings, batch_size=chroma_batch_size)
@@ -181,7 +175,7 @@ def build_index_hash(
     )
 
 
-def active_collection_name(config: AppConfig, model_key: str, manifest: dict[str, Any]) -> str | None:
+def manifest_collection_name(manifest: dict[str, Any]) -> str | None:
     if not manifest.get("index_hash"):
         return None
     collection_name = manifest.get("collection_name")
@@ -195,7 +189,7 @@ def collection_has_count(config: AppConfig, collection_name: str, expected_count
 
 def build_manifest(
     config: AppConfig,
-    model_config: EmbeddingModelConfig,
+    model_config: ModelConfig,
     *,
     source: str,
     source_identity: str,
@@ -214,7 +208,7 @@ def build_manifest(
         "collection_name": collection_name,
         "chroma_dir": str(config.chroma_dir),
         "model_key": model_config.key,
-        "embedding_model": model_config.repo_id,
+        "embedding_model": model_config.key,
         "embedding_model_path": str(model_config.model_dir),
         "embedding_version": config.embedding_version,
         "selected_columns": config.columns.selected_columns,
@@ -225,8 +219,6 @@ def build_manifest(
         "record_count": record_count,
         "refresh_strategy": refresh_strategy,
     }
-    if source == "snowflake":
-        manifest["snowflake_table"] = source_identity
     return manifest
 
 

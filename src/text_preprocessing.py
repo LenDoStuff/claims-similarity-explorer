@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -23,10 +22,6 @@ def clean_text(value: Any) -> str:
     return WHITESPACE_RE.sub(" ", text).strip()
 
 
-def is_short_description(description: str, min_chars: int = SHORT_DESCRIPTION_CHARS) -> bool:
-    return bool(description) and len(description) < min_chars
-
-
 def prepare_embedding_text(row: Mapping[str, Any], columns: ColumnConfig) -> str:
     parts = [
         ("Claim description", row.get(columns.description)),
@@ -38,10 +33,6 @@ def prepare_embedding_text(row: Mapping[str, Any], columns: ColumnConfig) -> str
     ]
     lines = [f"{label}: {cleaned}" for label, value in parts if (cleaned := clean_text(value))]
     return "\n".join(lines)
-
-
-def source_text_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def to_json_scalar(value: Any) -> str | int | float | bool | None:
@@ -74,14 +65,8 @@ def build_metadata(
     columns: ColumnConfig,
     *,
     cleaned_description: str,
-    embedding_text: str,
-    model_name: str,
-    model_path: str,
-    embedding_version: str,
 ) -> dict[str, str | int | float | bool]:
-    claim_id = clean_text(row.get(columns.claim_id))
     metadata: dict[str, str | int | float | bool | None] = {
-        "claim_id": claim_id,
         "line_of_business": to_json_scalar(row.get(columns.line_of_business)),
         "claim_type": to_json_scalar(row.get(columns.claim_type)),
         "cause_of_loss": to_json_scalar(row.get(columns.cause_of_loss)),
@@ -95,10 +80,6 @@ def build_metadata(
         "currency": to_json_scalar(row.get(columns.currency)),
         "policy_type": to_json_scalar(row.get(columns.policy_type)),
         "description_length": len(cleaned_description),
-        "embedding_model": model_name,
-        "embedding_model_path": model_path,
-        "embedding_version": embedding_version,
-        "source_text_hash": source_text_hash(embedding_text),
     }
     return {key: value for key, value in metadata.items() if value not in (None, "")}
 
@@ -106,10 +87,6 @@ def build_metadata(
 def prepare_claim_records(
     frame: pd.DataFrame,
     columns: ColumnConfig,
-    *,
-    model_name: str,
-    model_path: str,
-    embedding_version: str,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     columns.validate_required()
     records: list[dict[str, Any]] = []
@@ -133,7 +110,7 @@ def prepare_claim_records(
         if not description:
             diagnostics["missing_descriptions"] += 1
             continue
-        if is_short_description(description):
+        if len(description) < SHORT_DESCRIPTION_CHARS:
             diagnostics["short_descriptions"] += 1
 
         normalized_description = description.casefold()
@@ -146,10 +123,6 @@ def prepare_claim_records(
             row_dict,
             columns,
             cleaned_description=description,
-            embedding_text=embedding_text,
-            model_name=model_name,
-            model_path=model_path,
-            embedding_version=embedding_version,
         )
         records.append(
             {

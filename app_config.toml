@@ -2,6 +2,12 @@
 table = "SCHADEN"
 row_limit = 1000
 
+[cortex_search]
+enabled = false
+database = ""
+schema = ""
+service = ""
+
 [columns]
 claim_id = "claim_id"
 description = "claim_description"

@@ -1,0 +1,101 @@
+claim_id,claim_description,line_of_business,claim_type,cause_of_loss,damaged_object,country,claim_status,loss_date,reserve_amount,paid_amount,currency,policy_type
+C-001,Burst pipe flooded warehouse stock,Property,Water Damage,Pipe Leakage,Warehouse inventory,DE,Open,2025-01-14,45000,5000,EUR,Industrial Property
+C-002,Sprinkler leak damaged office electronics,Property,Water Damage,Sprinkler Leakage,Office electronics,AT,Closed,2024-11-03,18000,16000,EUR,Commercial Property
+C-003,Electrical short circuit caused a factory fire,Property,Fire,Electrical Fault,Production machine,DE,Open,2025-03-22,240000,30000,EUR,Industrial Property
+C-004,Hailstorm damaged vehicle roof and windows,Motor,Hail,Hailstorm,Passenger vehicle,DE,Closed,2024-07-18,12000,10500,EUR,Comprehensive Motor
+C-005,Customer slipped on wet floor and injured arm,Liability,Bodily Injury,Slip and Fall,Customer,US,Open,2025-02-09,35000,4000,USD,Public Liability
+C-006,Burglary resulted in stolen laptops and cameras,Property,Theft,Forced Entry,Electronics,FR,Closed,2024-09-27,28000,26000,EUR,Commercial Property
+C-007,Severe windstorm removed sections of the building roof,Property,Storm,High Wind,Building roof,NL,Open,2025-04-11,90000,10000,EUR,Commercial Property
+C-008,Leaking bathroom pipe caused water damage in apartment,Property,Water Damage,Pipe Leakage,Apartment interior,CH,Open,2025-05-06,32000,2500,CHF,Residential Property
+C-009,Ransomware encrypted production planning systems,Cyber,Cyber Attack,Ransomware,IT systems,DE,Open,2025-06-02,150000,15000,EUR,Cyber Insurance
+C-010,Truck collision damaged goods during transport,Marine,Cargo Damage,Vehicle Collision,Transported goods,PL,Closed,2024-12-15,65000,60000,EUR,Cargo Insurance
+C-011,Groundwater seeped through the basement wall and ruined archive boxes,Property,Water Damage,Groundwater Ingress,Basement archives,DE,Open,2023-02-18,52000,6000,EUR,Industrial Property
+C-012,A failed dishwasher hose soaked the kitchen cabinets overnight,Property,Water Damage,Appliance Hose Failure,Kitchen cabinetry,AT,Closed,2024-03-27,14500,13200,EUR,Residential Property
+C-013,Ice dam overflow stained ceiling insulation in the attic,Property,Water Damage,Ice Dam,Attic insulation,CH,Under Review,2024-01-09,27000,3500,CHF,Residential Property
+C-014,Storm drain backed up and flooded the retail basement,Property,Water Damage,Drain Backup,Retail basement,NL,Open,2025-04-19,68000,8000,EUR,Commercial Property
+C-015,Heating system condensation damaged server room flooring,Property,Water Damage,Condensation,Server room floor,FR,Closed,2023-11-14,39000,36000,EUR,Commercial Property
+C-016,Cracked water tank released thousands of litres into the workshop,Property,Water Damage,Tank Rupture,Workshop equipment,DE,Open,2022-09-22,83000,12000,EUR,Industrial Property
+C-017,Roof gutter overflow damaged the facade and interior plaster,Property,Water Damage,Gutter Overflow,Building facade,BE,Closed,2024-10-05,31000,29000,EUR,Commercial Property
+C-018,Toilet supply line burst and damaged two hotel rooms,Property,Water Damage,Supply Line Failure,Hotel rooms,ES,Open,2025-02-21,46000,7000,EUR,Hospitality Property
+C-019,Fire suppression valve discharged and soaked laboratory instruments,Property,Water Damage,Suppression Discharge,Laboratory instruments,CH,Open,2023-06-30,97000,18000,CHF,Specialty Property
+C-020,Refrigeration leak spoiled chilled food in the distribution centre,Property,Water Damage,Refrigerant Leak,Cold storage inventory,GB,Closed,2024-08-16,42000,40000,GBP,Industrial Property
+C-021,Grease hood ignition spread flames across a restaurant kitchen,Property,Fire,Grease Ignition,Restaurant kitchen,FR,Open,2025-01-31,185000,22000,EUR,Hospitality Property
+C-022,Lightning struck the electrical panel and started a warehouse fire,Property,Fire,Lightning Strike,Electrical panel,DE,Closed,2023-07-12,225000,210000,EUR,Industrial Property
+C-023,Overheated battery pack ignited a delivery van charging bay,Property,Fire,Battery Thermal Runaway,Charging bay,NL,Under Review,2024-05-08,310000,45000,EUR,Commercial Property
+C-024,Hot welding sparks set fire to insulation behind the boiler,Property,Fire,Hot Work,Boiler insulation,AT,Open,2025-03-16,118000,9000,EUR,Industrial Property
+C-025,Wood stove embers ignited curtains in a mountain chalet,Property,Fire,Ember Ignition,Chalet interior,CH,Closed,2022-12-29,76000,72000,CHF,Residential Property
+C-026,Paint thinner vapour flashed during a maintenance operation,Property,Fire,Flammable Vapour,Maintenance bay,DE,Open,2024-02-06,142000,19000,EUR,Industrial Property
+C-027,Shorted signage transformer caused an awning fire at a shop,Property,Fire,Transformer Fault,Shop signage,ES,Closed,2023-09-18,54000,50000,EUR,Commercial Property
+C-028,Kitchen exhaust fan failure caused smoke and heat damage,Property,Fire,Exhaust Fan Failure,Kitchen exhaust,GB,Open,2025-05-28,132000,11000,GBP,Hospitality Property
+C-029,Arson in the loading yard damaged pallets and a forklift,Property,Fire,Arson,Loading yard equipment,BE,Under Review,2024-11-21,205000,28000,EUR,Industrial Property
+C-030,Chimney liner cracked and released fire into the attic,Property,Fire,Chimney Failure,Attic structure,FR,Closed,2022-10-14,88000,84000,EUR,Residential Property
+C-031,Freezing rain snapped branches onto a childcare centre roof,Property,Storm,Ice Storm,Childcare centre roof,DE,Open,2025-02-03,71000,5000,EUR,Commercial Property
+C-032,Tornado debris pierced skylights above the production hall,Property,Storm,Tornado Debris,Production skylights,US,Open,2024-06-11,265000,32000,USD,Industrial Property
+C-033,Heavy rain overwhelmed the parking garage drainage system,Property,Storm,Extreme Rain,Parking garage,AT,Closed,2023-08-24,58000,55000,EUR,Commercial Property
+C-034,Lightning damaged the lift controls and building access system,Property,Storm,Lightning Damage,Lift controls,CH,Under Review,2025-04-02,94000,16000,CHF,Commercial Property
+C-035,Windblown gravel shattered windows on the south elevation,Property,Storm,Windblown Debris,South elevation windows,NL,Closed,2024-09-07,47000,43000,EUR,Commercial Property
+C-036,Hail punctured solar panels across the logistics roof,Property,Hail,Hail Impact,Solar panels,DE,Open,2025-05-14,156000,18000,EUR,Industrial Property
+C-037,Monsoon rain washed soil away from the retaining wall,Property,Storm,Soil Washout,Retaining wall,ES,Open,2022-11-02,112000,10000,EUR,Commercial Property
+C-038,Blizzard weight collapsed the entrance canopy,Property,Storm,Snow Load,Entrance canopy,CH,Closed,2023-01-27,99000,93000,CHF,Commercial Property
+C-039,Coastal surge flooded ground-floor electrical rooms,Property,Storm,Storm Surge,Electrical rooms,GB,Under Review,2024-12-02,238000,24000,GBP,Industrial Property
+C-040,Wind tore rooftop HVAC units from their mounting frames,Property,Storm,Wind Uplift,HVAC units,FR,Open,2025-06-17,128000,14000,EUR,Industrial Property
+C-041,Thieves forced open a pharmacy shutter and stole medicines,Property,Theft,Forced Shutter Entry,Pharmacy stock,FR,Closed,2024-04-13,36000,34000,EUR,Commercial Property
+C-042,An employee diverted payments through a forged supplier account,Property,Theft,Employee Dishonesty,Accounts receivable,DE,Open,2025-01-18,185000,20000,EUR,Commercial Property
+C-043,Copper cable was cut and removed from the rail construction site,Property,Theft,Material Theft,Copper cabling,NL,Under Review,2023-05-25,62000,9000,EUR,Construction All Risk
+C-044,Gallery burglars removed two paintings after disabling the alarm,Property,Theft,Alarm Bypass,Artwork collection,CH,Closed,2022-08-03,410000,390000,CHF,Fine Art
+C-045,Diesel fuel was siphoned from ten parked service vehicles,Property,Theft,Fuel Theft,Service vehicles,GB,Open,2024-07-22,28000,3000,GBP,Commercial Motor Fleet
+C-046,Mobile phones disappeared from a locked retail stockroom,Property,Theft,Internal Theft,Mobile phones,ES,Closed,2025-03-04,74000,70000,EUR,Commercial Property
+C-047,An excavator was taken overnight from an unfenced site,Property,Theft,Equipment Theft,Excavator,BE,Open,2023-10-19,135000,12000,EUR,Construction All Risk
+C-048,Jewellery display cases were emptied during an overnight break-in,Property,Theft,Smash and Grab,Jewellery inventory,FR,Closed,2024-02-26,198000,190000,EUR,Jewellery Retail
+C-049,Warehouse access cards were cloned before high-value stock vanished,Property,Theft,Access Card Cloning,Warehouse stock,DE,Under Review,2025-05-02,92000,11000,EUR,Industrial Property
+C-050,An art shipment was stolen while waiting at the freight terminal,Marine,Cargo Damage,Cargo Theft,Art crates,IT,Open,2022-06-15,275000,18000,EUR,Cargo Insurance
+C-051,Hydraulic pressure loss stopped the stamping press mid-cycle,Engineering,Machinery Breakdown,Hydraulic Failure,Stamping press,DE,Open,2025-01-07,175000,22000,EUR,Machinery Insurance
+C-052,CNC spindle bearings failed during an overnight production run,Engineering,Machinery Breakdown,Bearing Failure,CNC spindle,AT,Closed,2024-06-28,86000,82000,EUR,Machinery Insurance
+C-053,Compressor seizure contaminated the food processing line,Engineering,Machinery Breakdown,Compressor Seizure,Food processing line,CH,Under Review,2023-04-09,132000,17000,CHF,Machinery Insurance
+C-054,Conveyor belt misalignment damaged rollers and drive motors,Engineering,Machinery Breakdown,Belt Misalignment,Conveyor system,NL,Open,2025-03-25,69000,8000,EUR,Machinery Insurance
+C-055,Steam turbine vibration caused a forced shutdown,Engineering,Machinery Breakdown,Turbine Vibration,Steam turbine,GB,Closed,2022-10-31,248000,235000,GBP,Energy Equipment
+C-056,Transformer oil leak overheated the substation winding,Engineering,Machinery Breakdown,Transformer Oil Leak,Power transformer,DE,Open,2024-09-29,214000,19000,EUR,Energy Equipment
+C-057,Robot arm collision bent the assembly cell tooling,Engineering,Machinery Breakdown,Robot Collision,Assembly robot,FR,Closed,2025-05-11,103000,98000,EUR,Machinery Insurance
+C-058,Boiler feed pump cavitation damaged the impeller,Engineering,Machinery Breakdown,Pump Cavitation,Boiler feed pump,ES,Open,2023-12-17,78000,9000,EUR,Energy Equipment
+C-059,Printing press control board failed after a voltage surge,Engineering,Machinery Breakdown,Control Board Failure,Printing press,BE,Under Review,2024-01-30,64000,7000,EUR,Machinery Insurance
+C-060,Refrigeration unit compressor seized and halted vaccine storage,Engineering,Machinery Breakdown,Refrigeration Failure,Vaccine refrigerator,CH,Open,2025-06-05,188000,15000,CHF,Specialty Equipment
+C-061,Container shifted at sea and crushed ceramic merchandise,Marine,Cargo Damage,Container Shift,Ceramic merchandise,PT,Open,2025-02-14,72000,6000,EUR,Cargo Insurance
+C-062,Forklift puncture damaged drums of industrial adhesive at the depot,Marine,Cargo Damage,Forklift Puncture,Adhesive drums,DE,Closed,2024-03-11,49000,46000,EUR,Cargo Insurance
+C-063,Reefer temperature alarm failed and spoiled frozen seafood,Marine,Cargo Damage,Temperature Excursion,Frozen seafood,NO,Open,2025-04-28,98000,13000,EUR,Marine Cargo
+C-064,Cargo straps broke and machinery crates fell during unloading,Marine,Cargo Damage,Strap Failure,Machine crates,NL,Under Review,2023-07-26,141000,12000,EUR,Cargo Insurance
+C-065,Water entered a bulk carrier hold and corroded metal coils,Marine,Cargo Damage,Hold Seawater Ingress,Metal coils,GB,Closed,2022-09-13,117000,109000,GBP,Marine Cargo
+C-066,Customs inspection found several cartons crushed by overstacking,Marine,Cargo Damage,Overstacking,Consumer cartons,PL,Closed,2024-08-29,33000,31000,EUR,Cargo Insurance
+C-067,Truck refrigeration failed during a cross-border delivery,Marine,Cargo Damage,Truck Refrigeration Failure,Pharmaceutical pallets,FR,Open,2025-05-19,126000,17000,EUR,Marine Cargo
+C-068,Port crane hook failure dropped a steel coil onto the quay,Marine,Cargo Damage,Crane Hook Failure,Steel coil,BE,Under Review,2023-11-06,196000,26000,EUR,Cargo Insurance
+C-069,Container condensation damaged paper rolls on a long voyage,Marine,Cargo Damage,Container Condensation,Paper rolls,IT,Closed,2024-02-18,56000,52000,EUR,Marine Cargo
+C-070,Delivery van collision destroyed laboratory samples in transit,Marine,Cargo Damage,Delivery Collision,Laboratory samples,CH,Open,2025-06-21,88000,9000,CHF,Cargo Insurance
+C-071,Visitor tripped over a loose cable at a conference venue,Liability,Bodily Injury,Trip Hazard,Visitor,DE,Open,2025-01-26,42000,5000,EUR,Public Liability
+C-072,Customer suffered food poisoning after a catered event,Liability,Bodily Injury,Food Contamination,Dining customer,FR,Under Review,2024-05-23,68000,7000,EUR,Public Liability
+C-073,Delivery cyclist fractured a wrist on an uneven loading ramp,Liability,Bodily Injury,Uneven Surface,Courier cyclist,NL,Closed,2023-08-07,51000,47000,EUR,Public Liability
+C-074,Defective playground equipment caused a child shoulder injury,Liability,Product Liability,Product Defect,Playground equipment,GB,Open,2025-03-09,96000,9000,GBP,Product Liability
+C-075,Hand sanitizer dispenser leaked and caused a customer fall,Liability,Bodily Injury,Slippery Spill,Customer,CH,Closed,2024-10-22,37000,35000,CHF,Public Liability
+C-076,A falling ceiling tile struck a contractor during refurbishment,Liability,Bodily Injury,Falling Object,Contractor,DE,Open,2022-11-18,112000,15000,EUR,Public Liability
+C-077,Glass door shattered and cut a visitor entering the showroom,Liability,Bodily Injury,Glass Breakage,Showroom visitor,AT,Closed,2023-04-27,29000,27000,EUR,Public Liability
+C-078,Restaurant guest reported an allergic reaction to undeclared nuts,Liability,Product Liability,Allergen Exposure,Restaurant guest,ES,Under Review,2025-05-30,83000,12000,EUR,Hospitality Liability
+C-079,Motorist claimed whiplash after a barrier malfunctioned,Liability,Bodily Injury,Barrier Malfunction,Motorist,BE,Open,2024-07-03,74000,8000,EUR,Public Liability
+C-080,Construction dust damaged a neighbouring tenant's ventilation system,Liability,Property Damage,Construction Dust,Neighbour ventilation,CH,Closed,2023-09-12,46000,43000,CHF,Contractors Liability
+C-081,Credential stuffing exposed customer accounts in the loyalty portal,Cyber,Cyber Attack,Credential Stuffing,Customer portal,DE,Open,2025-02-06,210000,18000,EUR,Cyber Insurance
+C-082,Cloud storage bucket was accidentally made public for six hours,Cyber,Cyber Attack,Cloud Misconfiguration,Cloud database,FR,Closed,2024-01-16,98000,91000,EUR,Cyber Insurance
+C-083,Malware disabled warehouse scanners and dispatch terminals,Cyber,Cyber Attack,Malware,Warehouse scanners,NL,Open,2023-06-12,135000,14000,EUR,Cyber Insurance
+C-084,Phishing email redirected a supplier payment to a fake account,Cyber,Cyber Fraud,Payment Diversion,Accounts payable,GB,Under Review,2025-04-07,175000,32000,GBP,Cyber Crime
+C-085,Denial of service outage interrupted the online booking platform,Cyber,Cyber Attack,Distributed Denial of Service,Booking platform,ES,Closed,2024-09-19,72000,68000,EUR,Cyber Insurance
+C-086,Insider copied confidential product drawings to a personal drive,Cyber,Data Breach,Insider Data Exfiltration,Design repository,DE,Open,2022-12-05,188000,21000,EUR,Cyber Insurance
+C-087,Compromised API key allowed unauthorised orders through a partner portal,Cyber,Cyber Attack,API Key Compromise,Partner API,AT,Under Review,2025-05-08,146000,17000,EUR,Cyber Insurance
+C-088,Backup servers were encrypted after an unpatched vulnerability was exploited,Cyber,Cyber Attack,Unpatched Vulnerability,Backup servers,CH,Open,2023-10-02,235000,26000,CHF,Cyber Insurance
+C-089,Voice phishing convinced an employee to disclose a one-time code,Cyber,Cyber Fraud,Voice Phishing,Employee credentials,FR,Closed,2024-06-03,56000,52000,EUR,Cyber Crime
+C-090,Payment card tokenisation service failed and exposed transaction data,Cyber,Data Breach,Tokenisation Failure,Payment records,DE,Under Review,2025-06-12,124000,9000,EUR,Cyber Insurance
+C-091,Settlement movement cracked the facade of a new office block,Construction,Construction Defect,Ground Settlement,Office facade,DE,Open,2024-02-12,240000,18000,EUR,Construction All Risk
+C-092,Improper waterproofing caused dampness behind the basement wall,Construction,Construction Defect,Waterproofing Failure,Basement wall,AT,Under Review,2025-01-13,185000,12000,EUR,Construction All Risk
+C-093,Concrete honeycombing weakened a parking deck column,Construction,Construction Defect,Concrete Honeycombing,Parking deck column,CH,Open,2023-05-04,310000,24000,CHF,Construction All Risk
+C-094,Incorrect roof pitch caused repeated ponding above the atrium,Construction,Construction Defect,Design Error,Atrium roof,NL,Closed,2024-11-08,156000,148000,EUR,Construction All Risk
+C-095,Fire door installation failed the required compartmentation test,Construction,Construction Defect,Installation Error,Fire doors,FR,Open,2025-03-18,92000,8000,EUR,Construction All Risk
+C-096,Subcontractor installed the drainage connection at the wrong elevation,Construction,Construction Defect,Drainage Design Error,Drainage connection,BE,Under Review,2022-10-21,130000,15000,EUR,Construction All Risk
+C-097,Facade anchors corroded before the building handover inspection,Construction,Construction Defect,Anchor Corrosion,Facade anchors,GB,Closed,2023-12-09,205000,193000,GBP,Construction All Risk
+C-098,Insulation voids caused overheating in the newly built warehouse,Construction,Construction Defect,Insulation Void,Warehouse insulation,ES,Open,2024-07-29,118000,11000,EUR,Construction All Risk
+C-099,Uneven flooring caused automated guided vehicles to derail,Construction,Construction Defect,Floor Settlement,Warehouse floor,DE,Closed,2025-04-15,143000,135000,EUR,Construction All Risk
+C-100,Window seals failed and wind-driven rain entered the apartments,Construction,Construction Defect,Window Seal Failure,Apartment windows,CH,Open,2023-03-22,99000,9000,CHF,Construction All Risk

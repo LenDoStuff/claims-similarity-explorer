@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.config import AppConfig, EmbeddingModelConfig
-from src.indexing import active_collection_name, build_index_hash, model_fingerprint, records_dataset_hash
+from src.config import AppConfig, ModelConfig
+from src.indexing import build_index_hash, manifest_collection_name, model_fingerprint, records_dataset_hash
 from src.indexing import build_index_from_frame
 
 
@@ -55,18 +55,12 @@ def test_index_hash_changes_with_dataset_or_model() -> None:
     assert build_index_hash(**{**base, "model_fingerprint": "model-b"}) != first
 
 
-def test_active_collection_name_requires_manifest_collection() -> None:
-    config = AppConfig()
-
-    assert active_collection_name(config, "multilingual-e5-small", {}) is None
-    assert active_collection_name(config, "multilingual-e5-small", {"collection_name": ""}) is None
-    assert active_collection_name(config, "multilingual-e5-small", {"collection_name": "claims_active"}) is None
+def test_manifest_collection_name_requires_index_hash() -> None:
+    assert manifest_collection_name({}) is None
+    assert manifest_collection_name({"collection_name": ""}) is None
+    assert manifest_collection_name({"collection_name": "claims_active"}) is None
     assert (
-        active_collection_name(
-            config,
-            "multilingual-e5-small",
-            {"collection_name": "claims_active", "index_hash": "abc123"},
-        )
+        manifest_collection_name({"collection_name": "claims_active", "index_hash": "abc123"})
         == "claims_active"
     )
 
@@ -76,12 +70,10 @@ def test_build_index_from_frame_reuses_current_collection(monkeypatch, tmp_path)
     model_dir.mkdir(parents=True)
     (model_dir / "config.json").write_text("{}", encoding="utf-8")
     config = AppConfig(chroma_dir=tmp_path / "chroma", artifacts_dir=tmp_path / "artifacts")
-    model_config = EmbeddingModelConfig(
+    model_config = ModelConfig(
         key="test-embedding",
         label="Test Embedding",
-        repo_id="test-embedding",
         model_dir=model_dir,
-        notes="",
     )
     frame = pd.DataFrame(
         [

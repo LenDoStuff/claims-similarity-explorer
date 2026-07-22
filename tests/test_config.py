@@ -5,6 +5,7 @@ import pytest
 from src.config import (
     AppConfig,
     ColumnConfig,
+    CortexSearchConfig,
     discover_embedding_models,
     discover_reranker_models,
     model_storage_key,
@@ -23,6 +24,7 @@ def test_model_specific_collection_and_artifact_names() -> None:
     assert config.index_manifest_path_for_model("multilingual-e5-small").name == "index_manifest_multilingual_e5_small.json"
     assert config.clusters_path_for_model("multilingual-e5-small").name == "clusters_multilingual_e5_small.json"
     assert config.cluster_map_path_for_model("multilingual-e5-small").name == "cluster_map_multilingual_e5_small.json"
+    assert config.pattern_reviews_path.name == "pattern_reviews.json"
 
 
 def test_column_config_allows_blank_optional_mappings() -> None:
@@ -36,7 +38,6 @@ def test_column_config_allows_blank_optional_mappings() -> None:
     assert "line_of_business" not in columns.selected_columns
     assert "claim_type" not in columns.selected_columns
     assert columns.selected_columns[:2] == ["claim_id", "claim_description"]
-    assert columns.embedding_columns == ["claim_description", "cause_of_loss", "damaged_object", "country"]
     assert any(row["source_column"] == "(skipped)" for row in columns.mapping_rows())
 
 
@@ -47,6 +48,12 @@ def test_app_config_reads_table_and_columns(monkeypatch, tmp_path) -> None:
 [snowflake]
 table = "CLAIMS"
 row_limit = 250
+
+[cortex_search]
+enabled = true
+database = "CLAIMS_DB"
+schema = "SEARCH"
+service = "CLAIMS_SERVICE"
 
 [columns]
 claim_id = "ID"
@@ -65,6 +72,12 @@ line_of_business = ""
     assert config.columns.description == "TEXT"
     assert config.columns.line_of_business == ""
     assert "line_of_business" not in config.columns.selected_columns
+    assert config.cortex_search == CortexSearchConfig(
+        enabled=True,
+        database="CLAIMS_DB",
+        schema="SEARCH",
+        service="CLAIMS_SERVICE",
+    )
 
 
 def test_column_config_rejects_blank_required_mappings() -> None:
@@ -137,6 +150,30 @@ description = "claim_description"
 
     with pytest.raises(ValueError, match="snowflake.row_limit"):
         config.validate_source()
+
+
+def test_app_config_rejects_non_table_sections(monkeypatch, tmp_path) -> None:
+    config_path = tmp_path / "app_config.toml"
+    config_path.write_text(
+        'snowflake = "CLAIMS"\ncolumns = "claim_description"',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("src.config.DEFAULT_APP_CONFIG_PATH", config_path)
+
+    with pytest.raises(ValueError, match="must be tables"):
+        AppConfig.from_app_config()
+
+
+def test_cortex_config_validates_identifiers_only_when_enabled() -> None:
+    CortexSearchConfig().validate()
+
+    with pytest.raises(ValueError, match="cortex_search.database"):
+        CortexSearchConfig(enabled=True).validate()
+
+
+def test_cortex_config_requires_boolean_flag() -> None:
+    with pytest.raises(ValueError, match="must be true or false"):
+        CortexSearchConfig.from_mapping({"enabled": "true"})
 
 
 def test_model_scanners_find_typed_subfolders(tmp_path) -> None:

@@ -20,8 +20,10 @@ EQUALITY_FILTER_FIELDS = [
     "claim_status",
     "policy_type",
     "currency",
-    "cluster_id",
+    "portfolio_pattern_id",
+    "line_pattern_id",
 ]
+RETRIEVAL_MODES = {"Semantic", "BM25", "Hybrid"}
 TOKEN_RE = re.compile(r"[0-9A-Za-zÄÖÜäöüß]+")
 
 
@@ -35,10 +37,10 @@ class SearchFilters:
 
 def build_chroma_where(filters: SearchFilters) -> dict[str, Any] | None:
     clauses = []
-    for field in EQUALITY_FILTER_FIELDS:
-        value = filters.equality.get(field)
+    for column in EQUALITY_FILTER_FIELDS:
+        value = filters.equality.get(column)
         if value not in (None, "", "All"):
-            clauses.append({field: {"$eq": value}})
+            clauses.append({column: {"$eq": value}})
     if not clauses:
         return None
     if len(clauses) == 1:
@@ -56,10 +58,10 @@ def apply_pandas_filters(frame: pd.DataFrame, filters: SearchFilters) -> pd.Data
 
 def apply_all_filters(frame: pd.DataFrame, filters: SearchFilters) -> pd.DataFrame:
     result = frame.copy()
-    for field in EQUALITY_FILTER_FIELDS:
-        value = filters.equality.get(field)
-        if value not in (None, "", "All") and field in result:
-            result = result[result[field] == value]
+    for column in EQUALITY_FILTER_FIELDS:
+        value = filters.equality.get(column)
+        if value not in (None, "", "All") and column in result:
+            result = result[result[column] == value]
     return apply_pandas_filters(result, filters)
 
 
@@ -191,8 +193,7 @@ def results_to_frame(results: dict[str, Any]) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for claim_id, document, metadata, distance in zip(ids, documents, metadatas, distances):
         row = dict(metadata or {})
-        row["id"] = claim_id
-        row["claim_id"] = clean_text(row.get("claim_id") or claim_id)
+        row["claim_id"] = clean_text(claim_id)
         row["document"] = document
         row["distance"] = float(distance)
         row["similarity"] = max(0.0, 1.0 - float(distance))
@@ -208,6 +209,11 @@ def merge_search_candidates(
     retrieval_mode: str,
     semantic_weight: float,
 ) -> pd.DataFrame:
+    if retrieval_mode not in RETRIEVAL_MODES:
+        raise ValueError(f"Unknown retrieval mode: {retrieval_mode}")
+    if not 0.0 <= semantic_weight <= 1.0:
+        raise ValueError("semantic_weight must be between 0 and 1")
+
     frames = []
     if retrieval_mode in {"Semantic", "Hybrid"} and not semantic_frame.empty:
         frames.append(semantic_frame.copy())
@@ -250,10 +256,13 @@ def merge_search_candidates(
 
 
 def apply_rerank_scores(frame: pd.DataFrame, rerank_scores: np.ndarray) -> pd.DataFrame:
+    scores = np.asarray(rerank_scores, dtype=np.float32).reshape(-1)
+    if len(frame) != len(scores):
+        raise ValueError("Rerank score count does not match the candidate count.")
     if frame.empty:
         return frame
-    result = frame.copy().head(len(rerank_scores))
-    result["rerank_score"] = normalize_scores(rerank_scores)
+    result = frame.copy()
+    result["rerank_score"] = normalize_scores(scores)
     result["final_score"] = result["rerank_score"]
     return result.sort_values(["final_score", "claim_id"], ascending=[False, True]).reset_index(drop=True)
 

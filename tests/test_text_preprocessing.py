@@ -8,7 +8,6 @@ from src.text_preprocessing import (
     clean_text,
     prepare_claim_records,
     prepare_embedding_text,
-    source_text_hash,
 )
 
 
@@ -45,11 +44,6 @@ def test_prepare_embedding_text_uses_event_fields_only() -> None:
     assert "Open" not in text
 
 
-def test_source_hash_is_stable() -> None:
-    assert source_text_hash("same text") == source_text_hash("same text")
-    assert source_text_hash("same text") != source_text_hash("different text")
-
-
 def test_build_metadata_converts_scalars_and_derives_loss_year() -> None:
     columns = ColumnConfig()
     row = {
@@ -72,17 +66,10 @@ def test_build_metadata_converts_scalars_and_derives_loss_year() -> None:
         row,
         columns,
         cleaned_description=row["claim_description"],
-        embedding_text="Fire in production site.",
-        model_name="model",
-        model_path="models/model",
-        embedding_version="v1",
     )
 
-    assert metadata["claim_id"] == "CLM-123"
     assert metadata["loss_year"] == 2024
     assert metadata["reserve_amount"] == 125000.0
-    assert metadata["embedding_model"] == "model"
-    assert "source_text_hash" in metadata
 
 
 def test_prepare_claim_records_skips_blank_descriptions_and_counts_duplicates() -> None:
@@ -95,13 +82,7 @@ def test_prepare_claim_records_skips_blank_descriptions_and_counts_duplicates() 
         ]
     )
 
-    records, diagnostics = prepare_claim_records(
-        frame,
-        ColumnConfig(),
-        model_name="model",
-        model_path="models/model",
-        embedding_version="v1",
-    )
+    records, diagnostics = prepare_claim_records(frame, ColumnConfig())
 
     assert len(records) == 2
     assert diagnostics["missing_descriptions"] == 1
@@ -125,15 +106,9 @@ def test_prepare_claim_records_supports_required_columns_only() -> None:
     )
     frame = pd.DataFrame([{"claim_id": "1", "claim_description": "Pipe leak in building."}])
 
-    records, diagnostics = prepare_claim_records(
-        frame,
-        columns,
-        model_name="model",
-        model_path="models/model",
-        embedding_version="v1",
-    )
+    records, diagnostics = prepare_claim_records(frame, columns)
 
     assert diagnostics["indexed_rows"] == 1
     assert records[0]["document"] == "Claim description: Pipe leak in building."
-    assert records[0]["metadata"]["claim_id"] == "1"
+    assert records[0]["id"] == "1"
     assert "line_of_business" not in records[0]["metadata"]

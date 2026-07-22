@@ -6,14 +6,14 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from app.ui_helpers import cluster_claim_columns
-from src.config import AppConfig, EmbeddingModelConfig, available_embedding_models
+from app.ui_helpers import pattern_claim_columns
+from src.config import AppConfig, ModelConfig, discover_embedding_models
 from src.diagnostics import collection_diagnostics
 
 
 def render_diagnostics_page(
     config: AppConfig,
-    selected_model: EmbeddingModelConfig,
+    selected_model: ModelConfig,
     collection_name: str,
     collection: Any,
     frame: pd.DataFrame,
@@ -26,7 +26,7 @@ def render_diagnostics_page(
     cols = st.columns(4)
     cols[0].metric("Chroma records", diagnostics.get("record_count", 0))
     cols[1].metric("Manifest records", manifest.get("record_count", 0))
-    cols[2].metric("Clusters", diagnostics.get("cluster_count", 0))
+    cols[2].metric("Patterns", diagnostics.get("pattern_count", 0))
     cols[3].metric("Avg description chars", diagnostics.get("average_description_length", 0))
 
     st.subheader("Index")
@@ -55,25 +55,37 @@ def render_diagnostics_page(
 
     render_embedding_model_smoke_test(selected_model)
 
-    st.subheader("Cluster Artifact")
+    st.subheader("Pattern Artifact")
     st.json(
         {
-            "n_clusters": clusters.get("n_clusters"),
+            "schema_version": clusters.get("schema_version"),
+            "build_id": clusters.get("build_id"),
             "algorithm": clusters.get("algorithm"),
-            "clustered_at_utc": clusters.get("clustered_at_utc"),
+            "resolution": clusters.get("resolution"),
+            "created_at_utc": clusters.get("created_at_utc"),
+            "features": clusters.get("features"),
+            "scopes": [
+                {
+                    "scope_id": scope.get("scope_id"),
+                    "status": scope.get("status"),
+                    "pattern_count": scope.get("pattern_count"),
+                    "coverage": scope.get("coverage"),
+                }
+                for scope in clusters.get("scopes", [])
+            ],
         }
     )
 
     if not frame.empty:
         st.subheader("Local Claims Snapshot")
-        st.dataframe(cluster_claim_columns(frame).head(100), use_container_width=True, hide_index=True)
+        st.dataframe(pattern_claim_columns(frame).head(100), use_container_width=True, hide_index=True)
 
 
-def render_embedding_model_smoke_test(selected_model: EmbeddingModelConfig) -> None:
+def render_embedding_model_smoke_test(selected_model: ModelConfig) -> None:
     st.subheader("Local Embedding Models")
-    models = available_embedding_models()
+    models = discover_embedding_models()
     st.dataframe(pd.DataFrame([model_status_row(model) for model in models]), use_container_width=True, hide_index=True)
-    st.caption(f"Smoke test uses the active model: `{selected_model.repo_id}`.")
+    st.caption(f"Smoke test uses the active model: `{selected_model.key}`.")
 
     sample_text = st.text_input("Sample text", "Rohrbruch verursachte Wasserschaden in einer Lagerhalle.")
     if st.button("Load local model and embed sample text"):
@@ -81,7 +93,7 @@ def render_embedding_model_smoke_test(selected_model: EmbeddingModelConfig) -> N
         try:
             from src.embeddings import load_embedding_model
 
-            model = load_embedding_model(str(selected_model.model_dir), selected_model.repo_id)
+            model = load_embedding_model(str(selected_model.model_dir))
             embedding = model.encode_queries([sample_text])
         except Exception as exc:
             st.error(f"Model smoke test failed: {exc}")
@@ -91,7 +103,7 @@ def render_embedding_model_smoke_test(selected_model: EmbeddingModelConfig) -> N
         st.json(
             {
                 "model_key": selected_model.key,
-                "model_name": selected_model.repo_id,
+                "model_name": selected_model.key,
                 "model_path": str(selected_model.model_dir),
                 "sample_text": sample_text,
                 "embedding_shape": list(embedding.shape),
@@ -101,14 +113,11 @@ def render_embedding_model_smoke_test(selected_model: EmbeddingModelConfig) -> N
         )
 
 
-def model_status_row(model: EmbeddingModelConfig) -> dict[str, Any]:
-    files = list(model.model_dir.rglob("*")) if model.model_dir.exists() else []
+def model_status_row(model: ModelConfig) -> dict[str, Any]:
+    files = list(model.model_dir.rglob("*"))
     size_mb = sum(path.stat().st_size for path in files if path.is_file()) / 1024 / 1024
     return {
         "key": model.key,
-        "model": model.repo_id,
-        "installed": model.model_dir.exists(),
         "size_mb": round(size_mb, 1),
         "local_path": str(model.model_dir),
-        "notes": model.notes,
     }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import numpy as np
+import pytest
 
 from src.similarity_search import (
     SearchFilters,
@@ -124,3 +125,20 @@ def test_apply_rerank_scores_replaces_final_score() -> None:
 
     assert result["claim_id"].tolist() == ["2", "1"]
     assert result.iloc[0]["rerank_score"] == 1.0
+
+
+def test_apply_rerank_scores_rejects_mismatched_score_count() -> None:
+    frame = pd.DataFrame([{"claim_id": "1"}, {"claim_id": "2"}])
+
+    with pytest.raises(ValueError, match="score count"):
+        apply_rerank_scores(frame, np.asarray([0.5], dtype=np.float32))
+
+
+def test_merge_search_candidates_rejects_unknown_mode() -> None:
+    with pytest.raises(ValueError, match="Unknown retrieval mode"):
+        merge_search_candidates(
+            pd.DataFrame(),
+            pd.DataFrame(),
+            retrieval_mode="magic",
+            semantic_weight=0.5,
+        )
