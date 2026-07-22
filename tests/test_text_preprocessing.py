@@ -8,6 +8,7 @@ from src.text_preprocessing import (
     clean_text,
     prepare_claim_records,
     prepare_embedding_text,
+    search_field_text,
 )
 
 
@@ -17,7 +18,21 @@ def test_clean_text_collapses_whitespace_and_handles_missing() -> None:
     assert clean_text(float("nan")) == ""
 
 
-def test_prepare_embedding_text_uses_event_fields_only() -> None:
+def test_search_field_text_extracts_selected_document_field() -> None:
+    row = {
+        "document": (
+            "Claim description: Burst pipe damaged stock.\n"
+            "Damaged object: Warehouse\n"
+            "Cause of loss: Pipe leakage"
+        )
+    }
+
+    assert search_field_text(row, "claim_description") == "Burst pipe damaged stock."
+    assert search_field_text(row, "damaged_object") == "Warehouse"
+    assert search_field_text(row, "cause_of_loss") == "Pipe leakage"
+
+
+def test_prepare_embedding_text_uses_only_the_three_search_fields() -> None:
     columns = ColumnConfig()
     row = {
         "claim_id": "CLM-1",
@@ -34,11 +49,11 @@ def test_prepare_embedding_text_uses_event_fields_only() -> None:
     text = prepare_embedding_text(row, columns)
 
     assert "Claim description: Burst pipe damaged stock." in text
-    assert "Line of business: Property" in text
-    assert "Claim type: Water Damage" in text
-    assert "Cause of loss: Pipe Leakage" in text
     assert "Damaged object: Warehouse" in text
-    assert "Country: DE" in text
+    assert "Cause of loss: Pipe Leakage" in text
+    assert "Line of business" not in text
+    assert "Claim type" not in text
+    assert "Country" not in text
     assert "CLM-1" not in text
     assert "50000" not in text
     assert "Open" not in text
@@ -72,7 +87,7 @@ def test_build_metadata_converts_scalars_and_derives_loss_year() -> None:
     assert metadata["reserve_amount"] == 125000.0
 
 
-def test_prepare_claim_records_skips_blank_descriptions_and_counts_duplicates() -> None:
+def test_prepare_claim_records_skips_rows_without_search_text_and_counts_duplicates() -> None:
     frame = pd.DataFrame(
         [
             {"claim_id": "1", "claim_description": "Pipe leak in building."},
@@ -86,8 +101,36 @@ def test_prepare_claim_records_skips_blank_descriptions_and_counts_duplicates() 
 
     assert len(records) == 2
     assert diagnostics["missing_descriptions"] == 1
+    assert diagnostics["missing_search_text"] == 1
     assert diagnostics["missing_claim_ids"] == 1
     assert diagnostics["duplicate_descriptions"] == 1
+
+
+def test_prepare_claim_records_accepts_any_search_field() -> None:
+    frame = pd.DataFrame(
+        [
+            {
+                "claim_id": "1",
+                "claim_description": "",
+                "damaged_object": "Warehouse stock",
+                "cause_of_loss": "",
+            },
+            {
+                "claim_id": "2",
+                "claim_description": "",
+                "damaged_object": "",
+                "cause_of_loss": "Pipe leakage",
+            },
+        ]
+    )
+
+    records, diagnostics = prepare_claim_records(frame, ColumnConfig())
+
+    assert [record["id"] for record in records] == ["1", "2"]
+    assert records[0]["document"] == "Damaged object: Warehouse stock"
+    assert records[1]["document"] == "Cause of loss: Pipe leakage"
+    assert diagnostics["missing_descriptions"] == 2
+    assert diagnostics["missing_search_text"] == 0
 
 
 def test_prepare_claim_records_supports_required_columns_only() -> None:

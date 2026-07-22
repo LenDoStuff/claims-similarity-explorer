@@ -175,21 +175,20 @@ class AppConfig:
 
     def validate_cortex_search(self) -> None:
         self.validate_source()
+        missing = [
+            f"columns.{field}"
+            for field in ("description", "damaged_object", "cause_of_loss")
+            if not getattr(self.columns, field)
+        ]
+        if missing:
+            raise ValueError(
+                "Cortex Search column mapping(s) cannot be blank: "
+                + ", ".join(missing)
+            )
         self.cortex_search.validate()
 
     def index_manifest_path_for_model(self, model_key: str) -> Path:
         return self.artifacts_dir / f"index_manifest_{model_storage_key(model_key)}.json"
-
-    def clusters_path_for_model(self, model_key: str) -> Path:
-        return self.artifacts_dir / f"clusters_{model_storage_key(model_key)}.json"
-
-    def cluster_map_path_for_model(self, model_key: str) -> Path:
-        return self.artifacts_dir / f"cluster_map_{model_storage_key(model_key)}.json"
-
-    @property
-    def pattern_reviews_path(self) -> Path:
-        return self.artifacts_dir / "pattern_reviews.json"
-
 
 def quote_identifier(identifier: str) -> str:
     escaped = identifier.replace('"', '""')

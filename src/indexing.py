@@ -59,7 +59,7 @@ def build_index_from_frame(
 ) -> IndexBuildResult:
     records, diagnostics = prepare_claim_records(frame, config.columns)
     if not records:
-        raise RuntimeError("No claims with non-empty descriptions were available to index.")
+        raise RuntimeError("No claims with searchable text were available to index.")
 
     dataset_hash = records_dataset_hash(records)
     fingerprint = model_fingerprint(model_config.model_dir)

@@ -13,6 +13,11 @@ from src.config import ColumnConfig
 
 WHITESPACE_RE = re.compile(r"\s+")
 SHORT_DESCRIPTION_CHARS = 20
+SEARCH_FIELD_LABELS = {
+    "claim_description": "Claim description",
+    "damaged_object": "Damaged object",
+    "cause_of_loss": "Cause of loss",
+}
 
 
 def clean_text(value: Any) -> str:
@@ -22,14 +27,27 @@ def clean_text(value: Any) -> str:
     return WHITESPACE_RE.sub(" ", text).strip()
 
 
+def search_field_text(row: Mapping[str, Any], field: str) -> str:
+    if field not in SEARCH_FIELD_LABELS:
+        raise ValueError(f"Unknown search field: {field}")
+    direct_value = clean_text(row.get(field))
+    if direct_value:
+        return direct_value
+    document = row.get("document")
+    if document is None or pd.isna(document):
+        return ""
+    prefix = f"{SEARCH_FIELD_LABELS[field]}:"
+    for line in str(document).splitlines():
+        if line.casefold().startswith(prefix.casefold()):
+            return clean_text(line[len(prefix):])
+    return ""
+
+
 def prepare_embedding_text(row: Mapping[str, Any], columns: ColumnConfig) -> str:
     parts = [
         ("Claim description", row.get(columns.description)),
-        ("Line of business", row.get(columns.line_of_business)),
-        ("Claim type", row.get(columns.claim_type)),
-        ("Cause of loss", row.get(columns.cause_of_loss)),
         ("Damaged object", row.get(columns.damaged_object)),
-        ("Country", row.get(columns.country)),
+        ("Cause of loss", row.get(columns.cause_of_loss)),
     ]
     lines = [f"{label}: {cleaned}" for label, value in parts if (cleaned := clean_text(value))]
     return "\n".join(lines)
@@ -98,6 +116,7 @@ def prepare_claim_records(
         "short_descriptions": 0,
         "duplicate_descriptions": 0,
         "missing_claim_ids": 0,
+        "missing_search_text": 0,
     }
 
     for _, row in frame.iterrows():
@@ -109,16 +128,19 @@ def prepare_claim_records(
             continue
         if not description:
             diagnostics["missing_descriptions"] += 1
-            continue
-        if len(description) < SHORT_DESCRIPTION_CHARS:
+        elif len(description) < SHORT_DESCRIPTION_CHARS:
             diagnostics["short_descriptions"] += 1
 
-        normalized_description = description.casefold()
-        seen_descriptions[normalized_description] = seen_descriptions.get(normalized_description, 0) + 1
-        if seen_descriptions[normalized_description] > 1:
-            diagnostics["duplicate_descriptions"] += 1
+        if description:
+            normalized_description = description.casefold()
+            seen_descriptions[normalized_description] = seen_descriptions.get(normalized_description, 0) + 1
+            if seen_descriptions[normalized_description] > 1:
+                diagnostics["duplicate_descriptions"] += 1
 
         embedding_text = prepare_embedding_text(row_dict, columns)
+        if not embedding_text:
+            diagnostics["missing_search_text"] += 1
+            continue
         metadata = build_metadata(
             row_dict,
             columns,
@@ -128,7 +150,6 @@ def prepare_claim_records(
             {
                 "id": claim_id,
                 "document": embedding_text,
-                "claim_description": description,
                 "metadata": metadata,
             }
         )

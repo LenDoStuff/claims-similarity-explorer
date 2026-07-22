@@ -77,7 +77,7 @@ def render_index_setup_page(config: AppConfig) -> None:
         "Load or refresh index",
         type="primary",
         disabled=source_error is not None,
-        use_container_width=True,
+        width="stretch",
     )
     if not clicked:
         return

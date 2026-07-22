@@ -17,14 +17,11 @@ def test_model_storage_key_replaces_hyphens() -> None:
     assert model_storage_key("multilingual-e5-small") == "multilingual_e5_small"
 
 
-def test_model_specific_collection_and_artifact_names() -> None:
+def test_model_specific_collection_and_manifest_names() -> None:
     config = AppConfig()
 
     assert versioned_collection_name("claims", "multilingual-e5-base", "abcdef1234567890") == "claims_multilingual_e5_base_abcdef123456"
     assert config.index_manifest_path_for_model("multilingual-e5-small").name == "index_manifest_multilingual_e5_small.json"
-    assert config.clusters_path_for_model("multilingual-e5-small").name == "clusters_multilingual_e5_small.json"
-    assert config.cluster_map_path_for_model("multilingual-e5-small").name == "cluster_map_multilingual_e5_small.json"
-    assert config.pattern_reviews_path.name == "pattern_reviews.json"
 
 
 def test_column_config_allows_blank_optional_mappings() -> None:
@@ -169,6 +166,22 @@ def test_cortex_config_validates_identifiers_only_when_enabled() -> None:
 
     with pytest.raises(ValueError, match="cortex_search.database"):
         CortexSearchConfig(enabled=True).validate()
+
+
+def test_app_config_requires_all_cortex_search_fields() -> None:
+    config = AppConfig(
+        snowflake_table="CLAIMS",
+        columns=ColumnConfig(damaged_object="", cause_of_loss=""),
+        cortex_search=CortexSearchConfig(
+            enabled=True,
+            database="CLAIMS_DB",
+            schema="SEARCH",
+            service="CLAIMS_SERVICE",
+        ),
+    )
+
+    with pytest.raises(ValueError, match="columns.damaged_object, columns.cause_of_loss"):
+        config.validate_cortex_search()
 
 
 def test_cortex_config_requires_boolean_flag() -> None:

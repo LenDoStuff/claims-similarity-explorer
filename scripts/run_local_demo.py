@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.cluster_build import PatternBuildResult, build_cluster_artifacts
 from src.chroma_store import get_collection
-from src.clustering import DEFAULT_RESOLUTION
 from src.config import PROJECT_ROOT, AppConfig, ModelConfig, get_embedding_model
 from src.indexing import IndexBuildResult, build_index_from_frame
 from src.similarity_search import SearchFilters, query_similar_claims
@@ -51,24 +49,6 @@ def search_demo_index(
     )
 
 
-def build_demo_patterns(
-    config: AppConfig,
-    model_config: ModelConfig,
-    collection_name: str,
-    manifest: dict,
-    *,
-    resolution: str = DEFAULT_RESOLUTION,
-) -> PatternBuildResult:
-    collection = get_collection(config.chroma_dir, collection_name)
-    return build_cluster_artifacts(
-        config,
-        model_config,
-        collection,
-        manifest,
-        resolution=resolution,
-    )
-
-
 def main() -> None:
     config = AppConfig(
         chroma_dir=DEMO_DIR / "chroma_db",
@@ -76,31 +56,14 @@ def main() -> None:
     )
     model_config = get_embedding_model(config.model_key)
     result = build_demo_index(DEMO_DATA_PATH, config, model_config)
-    pattern_result = build_demo_patterns(
-        config,
-        model_config,
-        result.collection_name,
-        result.manifest,
-    )
     matches = search_demo_index(
         config,
         model_config,
         result.collection_name,
         DEMO_QUERY,
     )
-    portfolio = next(
-        scope
-        for scope in pattern_result.summary["scopes"]
-        if scope["scope_id"] == "portfolio"
-    )
-    metrics = portfolio["metrics"]
-
     print(f"Index status: {result.status}")
     print(f"Indexed rows: {result.manifest['record_count']}")
-    print(f"Portfolio status: {portfolio['status']}")
-    print(f"Stable patterns: {metrics['pattern_count']}")
-    print(f"Pattern coverage: {metrics['coverage']:.1%}")
-    print(f"Unclassified claims: {metrics['noise_count']}")
     print(f"Local Chroma directory: {config.chroma_dir}")
     print(f"Query: {DEMO_QUERY}")
     print(

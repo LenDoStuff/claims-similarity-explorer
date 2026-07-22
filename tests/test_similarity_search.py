@@ -8,6 +8,7 @@ from src.similarity_search import (
     SearchFilters,
     apply_pandas_filters,
     apply_rerank_scores,
+    apply_semantic_field_scores,
     bm25_scores,
     build_chroma_where,
     merge_search_candidates,
@@ -96,6 +97,33 @@ def test_query_bm25_candidates_filters_and_sorts() -> None:
     assert result.iloc[0]["bm25_score"] == 1.0
 
 
+def test_query_bm25_candidates_searches_selected_field_only() -> None:
+    frame = pd.DataFrame(
+        [
+            {
+                "claim_id": "1",
+                "document": "Claim description: fire\nDamaged object: warehouse",
+                "damaged_object": "warehouse",
+            },
+            {
+                "claim_id": "2",
+                "document": "Claim description: warehouse fire\nDamaged object: vehicle",
+                "damaged_object": "vehicle",
+            },
+        ]
+    )
+
+    result = query_bm25_candidates(
+        frame,
+        "warehouse",
+        filters=SearchFilters(),
+        candidate_pool=10,
+        search_field="damaged_object",
+    )
+
+    assert result["claim_id"].tolist() == ["1"]
+
+
 def test_merge_search_candidates_blends_scores() -> None:
     semantic = pd.DataFrame(
         [{"claim_id": "1", "document": "water", "semantic_score": 0.8, "distance": 0.2}]
@@ -132,6 +160,15 @@ def test_apply_rerank_scores_rejects_mismatched_score_count() -> None:
 
     with pytest.raises(ValueError, match="score count"):
         apply_rerank_scores(frame, np.asarray([0.5], dtype=np.float32))
+
+
+def test_apply_semantic_field_scores_ranks_selected_field_matches() -> None:
+    frame = pd.DataFrame([{"claim_id": "1"}, {"claim_id": "2"}])
+
+    result = apply_semantic_field_scores(frame, np.asarray([0.2, 0.8], dtype=np.float32))
+
+    assert result["claim_id"].tolist() == ["2", "1"]
+    assert result.iloc[0]["distance"] == pytest.approx(0.2)
 
 
 def test_merge_search_candidates_rejects_unknown_mode() -> None:

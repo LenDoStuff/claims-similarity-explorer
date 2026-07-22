@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from app.search_page import result_card_html, score_details_html
+from app.search_page import result_card_html, result_description, score_details_html
 
 
 def test_result_card_omits_empty_metadata_sections() -> None:
@@ -48,3 +48,31 @@ def test_result_card_score_details_are_grid_without_duplicate_similarity() -> No
     assert "Chroma distance" in html
     assert "<span>|</span>" not in html
     assert "similarity 0.879" not in html
+
+
+def test_result_description_falls_back_to_other_search_fields() -> None:
+    row = pd.Series(
+        {
+            "document": "",
+            "cause_of_loss": "Pipe leakage",
+            "damaged_object": "Warehouse stock",
+        }
+    )
+
+    assert result_description(row) == (
+        "Cause of loss: Pipe leakage | Damaged object: Warehouse stock"
+    )
+
+
+def test_result_description_uses_only_description_from_embedding_document() -> None:
+    row = pd.Series(
+        {
+            "document": (
+                "Claim description: Pipe leak in building.\n"
+                "Damaged object: Warehouse stock\n"
+                "Cause of loss: Pipe leakage"
+            )
+        }
+    )
+
+    assert result_description(row) == "Pipe leak in building."

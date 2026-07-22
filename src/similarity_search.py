@@ -9,19 +9,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.text_preprocessing import clean_text
+from src.text_preprocessing import clean_text, search_field_text
 
 
 EQUALITY_FILTER_FIELDS = [
     "line_of_business",
     "claim_type",
-    "cause_of_loss",
     "country",
     "claim_status",
     "policy_type",
-    "currency",
-    "portfolio_pattern_id",
-    "line_pattern_id",
 ]
 RETRIEVAL_MODES = {"Semantic", "BM25", "Hybrid"}
 TOKEN_RE = re.compile(r"[0-9A-Za-zÄÖÜäöüß]+")
@@ -133,6 +129,7 @@ def query_bm25_candidates(
     filters: SearchFilters,
     candidate_pool: int,
     exclude_claim_id: str | None = None,
+    search_field: str | None = None,
 ) -> pd.DataFrame:
     frame = apply_all_filters(claims_frame, filters)
     if exclude_claim_id and not frame.empty and "claim_id" in frame:
@@ -140,7 +137,11 @@ def query_bm25_candidates(
     if frame.empty:
         return frame
 
-    documents = frame["document"].fillna("").astype(str).tolist()
+    documents = (
+        frame.apply(lambda row: search_field_text(row, search_field), axis=1).tolist()
+        if search_field
+        else frame["document"].fillna("").astype(str).tolist()
+    )
     raw_scores = bm25_scores(query_text, documents)
     result = frame.copy()
     result["bm25_score"] = normalize_scores(raw_scores)
@@ -265,6 +266,17 @@ def apply_rerank_scores(frame: pd.DataFrame, rerank_scores: np.ndarray) -> pd.Da
     result["rerank_score"] = normalize_scores(scores)
     result["final_score"] = result["rerank_score"]
     return result.sort_values(["final_score", "claim_id"], ascending=[False, True]).reset_index(drop=True)
+
+
+def apply_semantic_field_scores(frame: pd.DataFrame, scores: np.ndarray) -> pd.DataFrame:
+    values = np.asarray(scores, dtype=np.float32).reshape(-1)
+    if len(frame) != len(values):
+        raise ValueError("Semantic score count does not match the candidate count.")
+    result = frame.copy()
+    result["semantic_score"] = np.clip(values, 0.0, 1.0)
+    result["similarity"] = result["semantic_score"]
+    result["distance"] = 1.0 - result["semantic_score"]
+    return result.sort_values(["semantic_score", "claim_id"], ascending=[False, True]).reset_index(drop=True)
 
 
 def _first(value: Any) -> list[Any]:

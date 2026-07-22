@@ -2,17 +2,12 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
-from scripts.build_clusters import parse_args, parse_field_weights
 from scripts.run_local_demo import (
     DEMO_DATA_PATH,
     build_demo_index,
-    build_demo_patterns,
     search_demo_index,
 )
-from src.chroma_store import fetch_all_records, get_collection
-from src.clustering import PATTERN_ARTIFACT_SCHEMA_VERSION
 from src.config import AppConfig, ModelConfig
 
 
@@ -64,12 +59,6 @@ def test_local_demo_builds_and_searches_without_snowflake(monkeypatch, tmp_path)
     )
 
     result = build_demo_index(DEMO_DATA_PATH, config, model_config)
-    pattern_result = build_demo_patterns(
-        config,
-        model_config,
-        result.collection_name,
-        result.manifest,
-    )
     matches = search_demo_index(
         config,
         model_config,
@@ -79,73 +68,5 @@ def test_local_demo_builds_and_searches_without_snowflake(monkeypatch, tmp_path)
 
     assert result.manifest["source"] == "local_csv"
     assert result.manifest["record_count"] == 100
-    assert pattern_result.summary["schema_version"] == PATTERN_ARTIFACT_SCHEMA_VERSION
-    assert pattern_result.summary["algorithm"] == "HDBSCAN"
-    assert pattern_result.summary["resolution"] == "balanced"
-    portfolio = next(
-        scope
-        for scope in pattern_result.summary["scopes"]
-        if scope["scope_id"] == "portfolio"
-    )
-    assert portfolio["record_count"] == 100
-    assert 0 <= portfolio["metrics"]["coverage"] <= 1
-    assert portfolio["metrics"]["noise_count"] <= 100
     assert len(matches) == 5
     assert matches["claim_id"].notna().all()
-
-    stored = fetch_all_records(get_collection(config.chroma_dir, result.collection_name))
-    assert all(
-        metadata["pattern_build_id"] == pattern_result.summary["build_id"]
-        for metadata in stored["metadatas"]
-    )
-    assignment_fields = {
-        "portfolio_pattern_id",
-        "portfolio_pattern_status",
-        "portfolio_membership_strength",
-        "portfolio_anomaly_score",
-    }
-    assert all(assignment_fields <= metadata.keys() for metadata in stored["metadatas"])
-
-
-def test_pattern_cli_uses_resolution_presets() -> None:
-    assert parse_args([]).resolution == "balanced"
-    assert parse_args(["--resolution", "broad"]).resolution == "broad"
-    assert parse_args(["--resolution", "detailed"]).resolution == "detailed"
-    scoped = parse_args(
-        [
-            "--line-of-business",
-            "Property",
-            "--min-cluster-size",
-            "6",
-            "--min-samples",
-            "3",
-        ]
-    )
-    assert scoped.line_of_business == "Property"
-    assert scoped.min_cluster_size == 6
-    assert scoped.min_samples == 3
-
-    recipe = parse_args(
-        [
-            "--text-fields",
-            "claim_description",
-            "cause_of_loss",
-            "--field-weight",
-            "claim_description=3",
-            "--field-weight",
-            "cause_of_loss=1",
-            "--semantic-weight",
-            "0.4",
-        ]
-    )
-    assert recipe.text_fields == ["claim_description", "cause_of_loss"]
-    assert recipe.semantic_weight == 0.4
-    assert parse_field_weights(recipe.field_weight, tuple(recipe.text_fields)) == {
-        "claim_description": 3.0,
-        "cause_of_loss": 1.0,
-    }
-
-    with pytest.raises(SystemExit):
-        parse_args(["--clusters", "8"])
-    with pytest.raises(SystemExit):
-        parse_args(["--resolution", "custom"])

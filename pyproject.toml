@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claims-search"
+version = "0.1.0"
+description = "Streamlit application for searching insurance claims"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "chromadb>=1.5,<2",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "sentence-transformers>=3.0",
+    "snowflake-snowpark-python[pandas]>=1.30",
+    "snowflake>=1.6",
+    "streamlit>=1.48",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["app", "scripts", "src"]

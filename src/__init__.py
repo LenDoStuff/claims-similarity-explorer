@@ -1,2 +1,2 @@
-"""Claims Similarity Explorer package."""
+"""Claims Search package."""
 

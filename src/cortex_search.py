@@ -12,10 +12,15 @@ from src.snowflake_io import source_identifier
 from src.text_preprocessing import clean_text
 
 
+CORTEX_SEARCH_FIELDS = (
+    "claim_description",
+    "damaged_object",
+    "cause_of_loss",
+)
+CORTEX_SEARCH_MODES = ("Keyword", "Semantic", "Hybrid")
 CORTEX_CATEGORICAL_FIELDS = (
     "line_of_business",
     "claim_type",
-    "cause_of_loss",
     "country",
     "claim_status",
     "policy_type",
@@ -40,13 +45,35 @@ class CortexFacets:
 
 
 def cortex_return_columns(columns: ColumnConfig) -> list[str]:
-    result = ["claim_id", "document"]
+    result = ["claim_id", *CORTEX_SEARCH_FIELDS]
     for _, field, _ in _optional_column_fields():
         if getattr(columns, field):
             result.append(field)
     if columns.loss_date:
         result.append("loss_year")
     return list(dict.fromkeys(result))
+
+
+def build_cortex_scoring_config(
+    mode: str,
+    *,
+    rerank: bool,
+) -> dict[str, Any]:
+    if mode not in CORTEX_SEARCH_MODES:
+        raise ValueError(f"Unknown Cortex Search mode: {mode}")
+
+    text_enabled = mode in {"Keyword", "Hybrid"}
+    vector_enabled = mode in {"Semantic", "Hybrid"}
+    scoring_config: dict[str, Any] = {
+        "weights": {
+            "texts": int(text_enabled),
+            "vectors": int(vector_enabled),
+            "reranker": int(rerank),
+        },
+    }
+    if not rerank:
+        scoring_config["reranker"] = "none"
+    return scoring_config
 
 
 def build_cortex_filter(
@@ -86,12 +113,17 @@ def query_cortex_search(
     *,
     filters: SearchFilters,
     limit: int,
+    search_field: str = "claim_description",
+    mode: str = "Hybrid",
+    rerank: bool = True,
     exclude_claim_id: str | None = None,
 ) -> CortexSearchResult:
     config.validate_cortex_search()
     query = clean_text(query_text)
     if not query:
         raise ValueError("Cortex Search query cannot be blank")
+    if search_field not in CORTEX_SEARCH_FIELDS:
+        raise ValueError(f"Unknown Cortex search field: {search_field}")
     if not 1 <= limit <= 1000:
         raise ValueError("Cortex Search limit must be between 1 and 1000")
 
@@ -104,9 +136,13 @@ def query_cortex_search(
             .cortex_search_services[config.cortex_search.service]
         )
         response = service.search(
-            query=query,
+            multi_index_query={search_field: [{"text": query}]},
             columns=cortex_return_columns(config.columns),
             filter=build_cortex_filter(filters, exclude_claim_id=exclude_claim_id),
+            scoring_config=build_cortex_scoring_config(
+                mode,
+                rerank=rerank,
+            ),
             limit=limit,
         )
         return CortexSearchResult(
@@ -127,7 +163,8 @@ def cortex_results_to_frame(results: list[dict[str, Any]]) -> pd.DataFrame:
         }
         scores = _casefold_mapping(source_row.get("@scores") or source_row.get("@SCORES") or {})
         row["claim_id"] = clean_text(row.get("claim_id"))
-        row["document"] = clean_text(row.get("document"))
+        row["claim_description"] = clean_text(row.get("claim_description"))
+        row["document"] = row["claim_description"]
         row["cortex_rank"] = rank
         row["search_backend"] = "Snowflake Cortex"
         for source_name, target_name in (
@@ -142,7 +179,7 @@ def cortex_results_to_frame(results: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def build_cortex_facets_query(config: AppConfig) -> str:
-    config.validate_source()
+    config.validate_cortex_search()
     expressions = []
     for field in CORTEX_CATEGORICAL_FIELDS:
         source = getattr(config.columns, field)
@@ -172,11 +209,10 @@ def build_cortex_facets_query(config: AppConfig) -> str:
                 ]
             )
 
-    description = source_identifier(config.columns.description)
     selected = ", ".join(expressions) if expressions else f"COUNT(*) AS {quote_identifier('claim_count')}"
     return (
         f"SELECT {selected} FROM {source_identifier(config.snowflake_table)} "
-        f"WHERE {description} IS NOT NULL AND TRIM(TO_VARCHAR({description})) <> ''"
+        f"WHERE {searchable_text_predicate(config.columns)}"
     )
 
 
@@ -203,15 +239,23 @@ def load_cortex_facets(config: AppConfig) -> CortexFacets:
     return CortexFacets(options=options, ranges=ranges)
 
 
-def load_source_claim_description(config: AppConfig, claim_id: str) -> str | None:
-    config.validate_source()
+def load_source_claim_search_text(config: AppConfig, claim_id: str) -> str | None:
+    config.validate_cortex_search()
     normalized_id = clean_text(claim_id)
     if not normalized_id:
         raise ValueError("Claim ID cannot be blank")
     claim_column = source_identifier(config.columns.claim_id)
-    description_column = source_identifier(config.columns.description)
+    search_columns = {
+        "claim_description": config.columns.description,
+        "damaged_object": config.columns.damaged_object,
+        "cause_of_loss": config.columns.cause_of_loss,
+    }
+    selected = ", ".join(
+        f"TO_VARCHAR({source_identifier(source)}) AS {quote_identifier(field)}"
+        for field, source in search_columns.items()
+    )
     query = (
-        f"SELECT {description_column} AS {quote_identifier('document')} "
+        f"SELECT {selected} "
         f"FROM {source_identifier(config.snowflake_table)} "
         f"WHERE TO_VARCHAR({claim_column}) = ? LIMIT 2"
     )
@@ -224,7 +268,21 @@ def load_source_claim_description(config: AppConfig, claim_id: str) -> str | Non
         return None
     if len(frame) > 1:
         raise ValueError(f"Claim ID '{normalized_id}' is not unique in the Snowflake source table")
-    return clean_text(frame.iloc[0].get("document", frame.iloc[0].get("DOCUMENT"))) or None
+    row = {clean_text(key).casefold(): value for key, value in frame.iloc[0].items()}
+    return "\n".join(
+        text
+        for field in CORTEX_SEARCH_FIELDS
+        if (text := clean_text(row.get(field)))
+    ) or None
+
+
+def searchable_text_predicate(columns: ColumnConfig) -> str:
+    sources = [columns.description, columns.damaged_object, columns.cause_of_loss]
+    return "(" + " OR ".join(
+        f"({source_identifier(source)} IS NOT NULL AND "
+        f"TRIM(TO_VARCHAR({source_identifier(source)})) <> '')"
+        for source in sources
+    ) + ")"
 
 
 def create_snowflake_session() -> Any:

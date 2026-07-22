@@ -1,1 +1,1 @@
-"""Command-line entry points for indexing and clustering."""
+"""Command-line entry points for claims indexing and search."""

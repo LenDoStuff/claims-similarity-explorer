@@ -62,11 +62,8 @@ def upsert_records(
         )
 
 
-def fetch_all_records(collection: Collection, *, include_embeddings: bool = False) -> dict[str, Any]:
-    include = ["documents", "metadatas"]
-    if include_embeddings:
-        include.append("embeddings")
-    return collection.get(include=include)
+def fetch_all_records(collection: Collection) -> dict[str, Any]:
+    return collection.get(include=["documents", "metadatas"])
 
 
 def collection_to_frame(collection: Collection) -> pd.DataFrame:
@@ -78,18 +75,3 @@ def collection_to_frame(collection: Collection) -> pd.DataFrame:
         row["document"] = document
         rows.append(row)
     return pd.DataFrame(rows)
-
-
-def update_metadata_values(collection: Collection, ids: list[str], updates: list[dict[str, Any]]) -> None:
-    if len(ids) != len(updates):
-        raise ValueError("Metadata update ids and values do not match.")
-    if not ids:
-        return
-    existing = collection.get(ids=ids, include=["metadatas"])
-    current_by_id = dict(zip(existing.get("ids", []), existing.get("metadatas", [])))
-    merged = []
-    for claim_id, update in zip(ids, updates):
-        metadata = dict(current_by_id.get(claim_id) or {})
-        metadata.update({key: value for key, value in update.items() if value is not None})
-        merged.append(metadata)
-    collection.update(ids=ids, metadatas=merged)

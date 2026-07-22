@@ -17,6 +17,15 @@ def test_cortex_setup_notebook_contains_setup_and_query_workflow() -> None:
     assert notebook["nbformat"] == 4
     assert "CREATE OR REPLACE CORTEX SEARCH SERVICE" in source
     assert "PRIMARY KEY (claim_id)" in source
+    assert "TEXT INDEXES claim_description, damaged_object, cause_of_loss" in source
+    assert "VECTOR INDEXES" in source
+    assert "claim_description (model=" in source
+    assert "damaged_object (model=" in source
+    assert "cause_of_loss (model=" in source
+    assert "search_predicate" in source
+    assert "'scoring_config'" in source
+    assert "text_boosts" not in source
+    assert "vector_boosts" not in source
     assert "SNOWFLAKE.CORTEX_EMBED_USER" in source
     assert "GRANT USAGE ON CORTEX SEARCH SERVICE" in source
     assert "SNOWFLAKE.CORTEX.SEARCH_PREVIEW" in source

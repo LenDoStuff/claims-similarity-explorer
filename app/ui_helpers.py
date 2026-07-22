@@ -28,7 +28,7 @@ def app_header_html(index_ready: bool) -> str:
           </svg>
         </div>
         <div class="app-brand-copy">
-          <h1>Claims Similarity Explorer</h1>
+          <h1>Claims Search</h1>
         </div>
       </div>
       <div class="app-status {status_class}">
@@ -52,16 +52,8 @@ def page_intro_html(title: str, subtitle: str) -> str:
 
 
 def local_data_version(config: AppConfig, model_key: str) -> str:
-    parts = [
-        str(path.stat().st_mtime_ns)
-        for path in [
-            config.index_manifest_path_for_model(model_key),
-            config.clusters_path_for_model(model_key),
-            config.cluster_map_path_for_model(model_key),
-        ]
-        if path.exists()
-    ]
-    return ":".join(parts) or "empty"
+    manifest_path = config.index_manifest_path_for_model(model_key)
+    return str(manifest_path.stat().st_mtime_ns) if manifest_path.exists() else "empty"
 
 
 @st.cache_data(show_spinner=False)
@@ -70,22 +62,10 @@ def load_claims_frame(chroma_dir: str, collection_name: str, version: str) -> pd
     return collection_to_frame(collection)
 
 
-def format_amount(value: float) -> str:
-    return f"{value:,.0f}"
-
-
-def pattern_claim_columns(frame: pd.DataFrame) -> pd.DataFrame:
+def claim_snapshot_columns(frame: pd.DataFrame) -> pd.DataFrame:
     columns = [
         "claim_id",
         "document",
-        "portfolio_pattern_id",
-        "portfolio_pattern_status",
-        "portfolio_membership_strength",
-        "portfolio_anomaly_score",
-        "line_pattern_id",
-        "line_pattern_status",
-        "line_membership_strength",
-        "line_anomaly_score",
         "line_of_business",
         "claim_type",
         "cause_of_loss",
@@ -150,7 +130,7 @@ def inject_css() -> None:
         div[class*="st-key-page_navigation"] {position:relative;z-index:2;width:min(760px,calc(100% - 430px));margin:-64px auto 0}
         div[class*="st-key-page_navigation"] div[role="radiogroup"] {
             display:grid;
-            grid-template-columns:repeat(4,minmax(0,1fr));
+            grid-template-columns:repeat(3,minmax(0,1fr));
             gap:0;
             width:100%;
             padding:0;
@@ -190,10 +170,9 @@ def inject_css() -> None:
             line-height:1;
             color:currentColor;
         }
-        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(1) p::before {content:"database"}
-        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(2) p::before {content:"search"}
-        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(3) p::before {content:"hub";color:var(--app-blue)}
-        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(4) p::before {content:"bar_chart"}
+        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(1) p::before {content:"search";color:var(--app-blue)}
+        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(2) p::before {content:"database"}
+        div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(3) p::before {content:"bar_chart"}
         .app-page-intro {
             margin:1.25rem 0 .65rem;
             padding:.35rem 0 0;
@@ -218,11 +197,10 @@ def inject_css() -> None:
             .app-brand-mark {width:45px;height:45px;flex-basis:45px}
             .app-status {padding:.5rem;font-size:0}
             .app-status svg {width:1.25rem;height:1.25rem}
-            div[class*="st-key-page_navigation"] div[role="radiogroup"] {grid-template-columns:repeat(2,minmax(0,1fr))}
+            div[class*="st-key-page_navigation"] div[role="radiogroup"] {grid-template-columns:1fr}
             div[class*="st-key-page_navigation"] div[role="radiogroup"] > label {min-height:60px;border-bottom:1px solid var(--app-line)}
-            div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(2) {border-right:0}
-            div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(3),
-            div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(4) {border-bottom:0}
+            div[class*="st-key-page_navigation"] div[role="radiogroup"] > label {border-right:0}
+            div[class*="st-key-page_navigation"] div[role="radiogroup"] > label:nth-child(3) {border-bottom:0}
             div[class*="st-key-page_navigation"] div[role="radiogroup"] p {font-size:.88rem}
         }
         div[data-testid="stMetric"] {

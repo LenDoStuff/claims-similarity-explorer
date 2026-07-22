@@ -10,9 +10,10 @@ from src.cortex_search import (
     CortexFacets,
     build_cortex_facets_query,
     build_cortex_filter,
+    build_cortex_scoring_config,
     cortex_results_to_frame,
     load_cortex_facets,
-    load_source_claim_description,
+    load_source_claim_search_text,
     query_cortex_search,
 )
 from src.similarity_search import SearchFilters
@@ -32,7 +33,7 @@ def cortex_config() -> AppConfig:
 
 def test_build_cortex_filter_composes_equality_ranges_and_exclusion() -> None:
     filters = SearchFilters(
-        equality={"country": "DE", "claim_type": "Water"},
+        equality={"country": "DE", "claim_type": "Water", "cause_of_loss": "Leakage"},
         loss_year_range=(2023, 2025),
         reserve_amount_range=(1000.0, None),
         paid_amount_range=(None, 500.0),
@@ -51,6 +52,7 @@ def test_build_cortex_filter_composes_equality_ranges_and_exclusion() -> None:
             {"@not": {"@primarykey": {"claim_id": "C-1"}}},
         ]
     }
+    assert "cause_of_loss" not in str(result)
 
 
 def test_cortex_results_preserve_rank_and_component_scores() -> None:
@@ -58,14 +60,16 @@ def test_cortex_results_preserve_rank_and_component_scores() -> None:
         [
             {
                 "CLAIM_ID": "C-2",
-                "DOCUMENT": "Pipe leakage",
+                "CLAIM_DESCRIPTION": "Pipe leakage",
+                "DAMAGED_OBJECT": "Warehouse",
+                "CAUSE_OF_LOSS": "Burst pipe",
                 "@scores": {
                     "cosine_similarity": 0.81,
                     "text_match": 2.4,
                     "reranker_score": 0.7,
                 },
             },
-            {"claim_id": "C-1", "document": "Water damage"},
+            {"claim_id": "C-1", "claim_description": "Water damage"},
         ]
     )
 
@@ -73,6 +77,7 @@ def test_cortex_results_preserve_rank_and_component_scores() -> None:
     assert frame["cortex_rank"].tolist() == [1, 2]
     assert frame.iloc[0]["cortex_cosine_similarity"] == pytest.approx(0.81)
     assert frame.iloc[0]["cortex_text_match"] == pytest.approx(2.4)
+    assert frame.iloc[0]["document"] == "Pipe leakage"
     assert "final_score" not in frame
 
 
@@ -84,6 +89,35 @@ def test_build_cortex_facets_query_uses_one_aggregate_query() -> None:
     assert 'MIN(YEAR(loss_date)) AS "loss_year_min"' in query
     assert "FROM CLAIMS" in query
     assert "TRIM(TO_VARCHAR(claim_description)) <> ''" in query
+    assert "TRIM(TO_VARCHAR(damaged_object)) <> ''" in query
+    assert "TRIM(TO_VARCHAR(cause_of_loss)) <> ''" in query
+    assert " OR " in query
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_weights"),
+    [
+        ("Keyword", {"texts": 1, "vectors": 0, "reranker": 1}),
+        ("Semantic", {"texts": 0, "vectors": 1, "reranker": 1}),
+        ("Hybrid", {"texts": 1, "vectors": 1, "reranker": 1}),
+    ],
+)
+def test_build_cortex_scoring_config_maps_modes(mode, expected_weights) -> None:
+    config = build_cortex_scoring_config(mode, rerank=True)
+
+    assert config == {"weights": expected_weights}
+
+
+def test_build_cortex_scoring_config_disables_reranker() -> None:
+    config = build_cortex_scoring_config("Hybrid", rerank=False)
+
+    assert config["weights"]["reranker"] == 0
+    assert config["reranker"] == "none"
+
+
+def test_build_cortex_scoring_config_rejects_unknown_mode() -> None:
+    with pytest.raises(ValueError, match="Unknown Cortex Search mode"):
+        build_cortex_scoring_config("Unknown", rerank=True)
 
 
 class FakeQuery:
@@ -131,16 +165,30 @@ def test_load_cortex_facets_parses_values_and_closes_session(monkeypatch) -> Non
         ranges={"loss_year": (2022, 2025), "reserve_amount": (100.0, 5000.0)},
     )
     assert len(session.calls) == 1
+    assert "cause_of_loss_values" not in session.calls[0][0]
     assert session.closed
 
 
-def test_load_source_claim_description_binds_id_and_closes_session(monkeypatch) -> None:
-    session = FakeSession(pd.DataFrame([{"document": "Warehouse pipe leakage"}]))
+def test_load_source_claim_search_text_combines_fields_and_closes_session(monkeypatch) -> None:
+    session = FakeSession(
+        pd.DataFrame(
+            [
+                {
+                    "claim_description": "Warehouse pipe leakage",
+                    "damaged_object": "Stored goods",
+                    "cause_of_loss": "Burst pipe",
+                }
+            ]
+        )
+    )
     monkeypatch.setattr("src.cortex_search.create_snowflake_session", lambda: session)
 
-    result = load_source_claim_description(cortex_config(), "C-9")
+    result = load_source_claim_search_text(cortex_config(), "C-9")
 
-    assert result == "Warehouse pipe leakage"
+    assert result == "Warehouse pipe leakage\nStored goods\nBurst pipe"
+    assert 'AS "claim_description"' in session.calls[0][0]
+    assert 'AS "damaged_object"' in session.calls[0][0]
+    assert 'AS "cause_of_loss"' in session.calls[0][0]
     assert session.calls[0][1] == ["C-9"]
     assert session.closed
 
@@ -153,7 +201,7 @@ def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> No
         def search(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
-                results=[{"claim_id": "C-2", "document": "Pipe leakage"}],
+                results=[{"claim_id": "C-2", "claim_description": "Pipe leakage"}],
                 request_id="request-123",
             )
 
@@ -177,14 +225,31 @@ def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> No
         "water leakage",
         filters=SearchFilters(equality={"country": "DE"}),
         limit=7,
+        search_field="damaged_object",
+        mode="Keyword",
+        rerank=False,
     )
 
     assert result.request_id == "request-123"
     assert result.frame["claim_id"].tolist() == ["C-2"]
-    assert calls[0]["query"] == "water leakage"
+    assert calls[0]["multi_index_query"] == {
+        "damaged_object": [{"text": "water leakage"}]
+    }
+    assert "query" not in calls[0]
     assert calls[0]["filter"] == {"@eq": {"country": "DE"}}
     assert calls[0]["limit"] == 7
-    assert calls[0]["columns"][:2] == ["claim_id", "document"]
+    assert calls[0]["columns"][:4] == [
+        "claim_id",
+        "claim_description",
+        "damaged_object",
+        "cause_of_loss",
+    ]
+    assert calls[0]["scoring_config"]["weights"] == {
+        "texts": 1,
+        "vectors": 0,
+        "reranker": 0,
+    }
+    assert calls[0]["scoring_config"]["reranker"] == "none"
     assert session.closed
 
 

@@ -15,19 +15,21 @@ from src.config import (
 )
 from src.cortex_search import (
     CORTEX_CATEGORICAL_FIELDS,
+    CORTEX_SEARCH_MODES,
     CortexFacets,
     load_cortex_facets,
-    load_source_claim_description,
+    load_source_claim_search_text,
     query_cortex_search,
 )
 from src.similarity_search import (
     SearchFilters,
+    apply_semantic_field_scores,
     apply_rerank_scores,
     merge_search_candidates,
     query_bm25_candidates,
     query_similar_claims,
 )
-from src.text_preprocessing import clean_text
+from src.text_preprocessing import SEARCH_FIELD_LABELS, clean_text, search_field_text
 
 
 def render_model_selector(
@@ -58,12 +60,21 @@ def render_model_selector(
     return models_by_key[selected_key]
 
 
-def render_retrieval_mode(config: AppConfig) -> str:
+def render_backend_selector(config: AppConfig) -> str:
     st.subheader("Search Configuration")
-    modes = ["Semantic", "BM25", "Hybrid"]
+    backends = ["Local test"]
     if config.cortex_search.enabled:
-        modes.append("Snowflake Cortex")
-    return st.selectbox("Retrieval mode", modes)
+        backends.insert(0, "Snowflake Cortex")
+    return st.selectbox("Search backend", backends)
+
+
+def render_local_retrieval_mode() -> str:
+    return st.selectbox("Retrieval mode", ["Semantic", "BM25", "Hybrid"])
+
+
+def render_search_field_selector() -> str:
+    selected_label = st.selectbox("Search field", list(SEARCH_FIELD_LABELS.values()))
+    return next(field for field, label in SEARCH_FIELD_LABELS.items() if label == selected_label)
 
 
 def render_local_search_page(
@@ -73,6 +84,7 @@ def render_local_search_page(
     manifest: dict[str, Any],
     *,
     retrieval_mode: str,
+    search_field: str,
 ) -> None:
     if claims_frame.empty:
         if manifest.get("collection_name") and manifest.get("index_hash"):
@@ -98,12 +110,12 @@ def render_local_search_page(
     query_text = ""
     selected_claim = None
     if query_source == "Free text":
-        query_text = st.text_area("Free-text claim description", height=130)
+        query_text = st.text_area("Search text", height=130)
     else:
         selected_claim = existing_claim_selector(claims_frame)
 
-    if not st.button("Search", type="primary", use_container_width=True):
-        st.info("Enter a claim description or select an existing claim, then run search.")
+    if not st.button("Search", type="primary", width="stretch"):
+        st.info("Enter search text or select an existing claim, then run search.")
         return
 
     source_claim_id = None
@@ -112,10 +124,17 @@ def render_local_search_page(
         source_row = claims_frame[claims_frame["claim_id"] == selected_claim].head(1)
         if not source_row.empty:
             source_claim_id = selected_claim
-            search_text = clean_text(source_row.iloc[0].get("document"))
+            search_text = search_field_text(source_row.iloc[0], search_field)
 
     if not search_text:
-        st.warning("Provide free text." if query_source == "Free text" else "Select an existing claim.")
+        if query_source == "Free text":
+            st.warning("Provide search text.")
+        elif selected_claim:
+            st.warning(
+                f"The selected claim has no {SEARCH_FIELD_LABELS[search_field].lower()}."
+            )
+        else:
+            st.warning("Select an existing claim.")
         return
 
     try:
@@ -133,6 +152,18 @@ def render_local_search_page(
                 candidate_multiplier=1,
                 exclude_claim_id=source_claim_id,
             )
+            if not semantic_results.empty:
+                field_texts = semantic_results.apply(
+                    lambda row: search_field_text(row, search_field), axis=1
+                )
+                semantic_results = semantic_results[field_texts != ""].copy()
+                field_texts = field_texts[field_texts != ""]
+                if not semantic_results.empty:
+                    passage_embeddings = model.encode_passages(field_texts.tolist())
+                    semantic_results = apply_semantic_field_scores(
+                        semantic_results,
+                        passage_embeddings @ query_embedding[0],
+                    )
 
         bm25_results = pd.DataFrame()
         if retrieval_mode in {"BM25", "Hybrid"}:
@@ -142,6 +173,7 @@ def render_local_search_page(
                 filters=filters,
                 candidate_pool=candidate_pool,
                 exclude_claim_id=source_claim_id,
+                search_field=search_field,
             )
 
         results = merge_search_candidates(
@@ -157,7 +189,7 @@ def render_local_search_page(
             reranker = load_reranker_model(str(reranker_model.model_dir))
             rerank_scores = reranker.predict(
                 search_text,
-                rerank_candidates["document"].fillna("").astype(str).tolist(),
+                [search_field_text(row, search_field) for _, row in rerank_candidates.iterrows()],
             )
             results = apply_rerank_scores(rerank_candidates, rerank_scores)
     except Exception as exc:
@@ -168,10 +200,10 @@ def render_local_search_page(
     if results.empty:
         st.warning("No matching claims found for the selected filters.")
         return
-    render_result_cards(results, search_text, filters)
+    render_result_cards(results)
 
 
-def render_cortex_search_page(config: AppConfig) -> None:
+def render_cortex_search_page(config: AppConfig, search_field: str) -> None:
     try:
         config.validate_cortex_search()
         facets = load_cached_cortex_facets(config)
@@ -179,8 +211,8 @@ def render_cortex_search_page(config: AppConfig) -> None:
         st.error(f"Cortex Search configuration failed: {exc}")
         return
 
+    mode, rerank, top_n = render_cortex_search_controls()
     filters = render_cortex_filters(facets)
-    top_n = st.slider("Top results", min_value=5, max_value=50, value=10, step=5)
 
     st.subheader("Search")
     service_name = ".".join(
@@ -190,17 +222,20 @@ def render_cortex_search_page(config: AppConfig) -> None:
             config.cortex_search.service,
         ]
     )
-    st.caption(f"Using Snowflake Cortex Search service `{service_name}`.")
+    st.caption(
+        f"Using Snowflake Cortex Search service `{service_name}` on "
+        f"{SEARCH_FIELD_LABELS[search_field].lower()}."
+    )
     query_source = st.radio("Query source", ["Free text", "Existing claim ID"], horizontal=True)
     query_text = ""
     source_claim_id = None
     if query_source == "Free text":
-        query_text = st.text_area("Free-text claim description", height=130)
+        query_text = st.text_area("Claim search text", height=130)
     else:
         source_claim_id = st.text_input("Existing claim ID")
 
-    if not st.button("Search", type="primary", use_container_width=True):
-        st.info("Enter a claim description or claim ID, then run search.")
+    if not st.button("Search", type="primary", width="stretch"):
+        st.info("Enter search text or a claim ID, then run search.")
         return
 
     try:
@@ -208,7 +243,7 @@ def render_cortex_search_page(config: AppConfig) -> None:
             if not clean_text(source_claim_id):
                 st.warning("Provide a claim ID.")
                 return
-            query_text = load_source_claim_description(config, source_claim_id)
+            query_text = load_source_claim_search_text(config, source_claim_id)
             if not query_text:
                 st.warning(f"Claim ID `{clean_text(source_claim_id)}` was not found.")
                 return
@@ -222,6 +257,9 @@ def render_cortex_search_page(config: AppConfig) -> None:
                 query_text,
                 filters=filters,
                 limit=top_n,
+                search_field=search_field,
+                mode=mode,
+                rerank=rerank,
                 exclude_claim_id=source_claim_id,
             )
     except Exception as exc:
@@ -233,11 +271,23 @@ def render_cortex_search_page(config: AppConfig) -> None:
         return
     render_result_cards(
         response.frame,
-        query_text,
-        filters,
-        backend="Snowflake Cortex",
         request_id=response.request_id,
     )
+
+
+def render_cortex_search_controls() -> tuple[str, bool, int]:
+    mode_col, rerank_col, results_col = st.columns(3)
+    with mode_col:
+        mode = st.selectbox(
+            "Search mode",
+            CORTEX_SEARCH_MODES,
+            index=CORTEX_SEARCH_MODES.index("Hybrid"),
+        )
+    with rerank_col:
+        rerank = st.toggle("Managed reranker", value=True)
+    with results_col:
+        top_n = st.slider("Top results", min_value=5, max_value=50, value=10, step=5)
+    return mode, rerank, top_n
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -285,32 +335,10 @@ def render_local_search_controls(
 
 def render_result_cards(
     results: pd.DataFrame,
-    query_text: str,
-    filters: SearchFilters,
     *,
-    backend: str = "Local",
     request_id: str = "",
 ) -> None:
     inject_result_card_css()
-    filter_count = active_filter_count(filters)
-    st.markdown(
-        f"""
-        <div class="claim-results-header">
-            <div>
-                <h2>Results</h2>
-                <p>Showing the most similar claims to your query.</p>
-            </div>
-            <div class="claim-results-toolbar">
-                <div class="claim-query-box">{escape(query_text)}</div>
-                <div class="claim-toolbar-pill">Backend: {escape(backend)}</div>
-                <div class="claim-toolbar-pill">Filters <span>{filter_count}</span></div>
-                <div class="claim-toolbar-pill">Sort by: Match score</div>
-            </div>
-            <div class="claim-result-count">{len(results)} results found</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
     for rank, (_, row) in enumerate(results.iterrows(), start=1):
         st.markdown(result_card_html(rank, row), unsafe_allow_html=True)
     if request_id:
@@ -425,59 +453,6 @@ def inject_result_card_css() -> None:
     st.markdown(
         """
         <style>
-        .claim-results-header {
-            margin-top: 1.2rem;
-            margin-bottom: 1rem;
-        }
-        .claim-results-header h2 {
-            margin: 0 0 0.2rem 0;
-            font-size: 1.7rem;
-        }
-        .claim-results-header p,
-        .claim-result-count {
-            color: #64748b;
-            margin: 0;
-            font-size: 0.9rem;
-        }
-        .claim-results-toolbar {
-            display: grid;
-            grid-template-columns: minmax(260px, 1fr) auto auto;
-            gap: 1rem;
-            align-items: center;
-            margin: 1.25rem 0 0.75rem;
-        }
-        .claim-query-box,
-        .claim-toolbar-pill {
-            border: 1px solid #dfe7f1;
-            border-radius: 8px;
-            background: #ffffff;
-            min-height: 42px;
-            display: flex;
-            align-items: center;
-            color: #26364d;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-        }
-        .claim-query-box {
-            padding: 0 1rem;
-        }
-        .claim-toolbar-pill {
-            padding: 0 1rem;
-            gap: 0.6rem;
-            white-space: nowrap;
-            font-size: 0.9rem;
-        }
-        .claim-toolbar-pill span {
-            display: inline-flex;
-            min-width: 22px;
-            min-height: 22px;
-            align-items: center;
-            justify-content: center;
-            border-radius: 999px;
-            background: #dcfce7;
-            color: #15803d;
-            font-size: 0.8rem;
-            font-weight: 700;
-        }
         .claim-result-card {
             border: 1px solid #dfe7f1;
             border-radius: 8px;
@@ -647,7 +622,6 @@ def inject_result_card_css() -> None:
             font-size: 0.88rem;
         }
         @media (max-width: 900px) {
-            .claim-results-toolbar,
             .claim-tile-row,
             .claim-score-details {
                 grid-template-columns: 1fr;
@@ -673,13 +647,17 @@ def inject_result_card_css() -> None:
 
 
 def result_description(row: pd.Series) -> str:
-    document = clean_text(row.get("document"))
-    prefix = "Claim description:"
-    if not document.casefold().startswith(prefix.casefold()):
-        return document
-    description = document[len(prefix):].strip()
-    marker_index = description.casefold().find(" line of business:")
-    return description[:marker_index].strip() if marker_index >= 0 else description
+    description = search_field_text(row, "claim_description")
+    if description:
+        return description
+    return " | ".join(
+        f"{label}: {value}"
+        for label, field in (
+            ("Cause of loss", "cause_of_loss"),
+            ("Damaged object", "damaged_object"),
+        )
+        if (value := search_field_text(row, field))
+    )
 
 
 def result_score_items(row: pd.Series) -> list[tuple[str, str]]:
@@ -707,17 +685,6 @@ def result_score_items(row: pd.Series) -> list[tuple[str, str]]:
 
 def positive_score(value: Any) -> bool:
     return (number := numeric_value(value)) is not None and number > 0
-
-
-def active_filter_count(filters: SearchFilters) -> int:
-    return len(filters.equality) + sum(
-        bounds != (None, None)
-        for bounds in [
-            filters.loss_year_range,
-            filters.reserve_amount_range,
-            filters.paid_amount_range,
-        ]
-    )
 
 
 def format_score(value: Any) -> str:
@@ -772,7 +739,7 @@ def render_filters(frame: pd.DataFrame) -> SearchFilters:
     with st.sidebar:
         st.header("Filters")
         equality = {}
-        for field in ["line_of_business", "claim_type", "cause_of_loss", "country", "claim_status", "policy_type"]:
+        for field in ["line_of_business", "claim_type", "country", "claim_status", "policy_type"]:
             if field not in frame:
                 continue
             options = [
