@@ -8,9 +8,8 @@ from sentence_transformers import CrossEncoder, SentenceTransformer
 
 
 class LocalEmbeddingModel:
-    def __init__(self, model_dir: Path, *, model_name: str) -> None:
+    def __init__(self, model_dir: Path) -> None:
         self.model_dir = Path(model_dir)
-        self.model_name = model_name
         if not self.model_dir.exists():
             raise FileNotFoundError(
                 f"Local embedding model directory not found: {self.model_dir}. "
@@ -38,9 +37,8 @@ class LocalEmbeddingModel:
 
 
 class LocalRerankerModel:
-    def __init__(self, model_dir: Path, *, model_name: str) -> None:
+    def __init__(self, model_dir: Path) -> None:
         self.model_dir = Path(model_dir)
-        self.model_name = model_name
         if not self.model_dir.exists():
             raise FileNotFoundError(
                 f"Local reranker model directory not found: {self.model_dir}. "
@@ -57,10 +55,10 @@ class LocalRerankerModel:
 
 
 @lru_cache(maxsize=2)
-def load_embedding_model(model_dir: str, model_name: str) -> LocalEmbeddingModel:
-    return LocalEmbeddingModel(Path(model_dir), model_name=model_name)
+def load_embedding_model(model_dir: str) -> LocalEmbeddingModel:
+    return LocalEmbeddingModel(Path(model_dir))
 
 
 @lru_cache(maxsize=1)
-def load_reranker_model(model_dir: str, model_name: str) -> LocalRerankerModel:
-    return LocalRerankerModel(Path(model_dir), model_name=model_name)
+def load_reranker_model(model_dir: str) -> LocalRerankerModel:
+    return LocalRerankerModel(Path(model_dir))

@@ -16,6 +16,9 @@ def test_result_card_omits_empty_metadata_sections() -> None:
 
     html = result_card_html(1, row)
 
+    assert html.startswith('<div class="claim-result-card">')
+    assert '<div class="claim-score-block">' in html
+    assert '\n    <div class="claim-score-block">' not in html
     assert "claim-chip-row" not in html
     assert "claim-tile-row" not in html
     assert "Pipe leak in building." in html

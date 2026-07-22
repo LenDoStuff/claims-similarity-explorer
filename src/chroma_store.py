@@ -21,6 +21,8 @@ def get_collection(chroma_dir: Path, collection_name: str) -> Collection:
 
 
 def get_existing_collection(chroma_dir: Path, collection_name: str) -> Collection | None:
+    if not chroma_dir.exists():
+        return None
     client = get_chroma_client(chroma_dir)
     try:
         return client.get_collection(name=collection_name)
@@ -72,7 +74,7 @@ def collection_to_frame(collection: Collection) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for claim_id, document, metadata in zip(data.get("ids", []), data.get("documents", []), data.get("metadatas", [])):
         row = dict(metadata or {})
-        row["id"] = claim_id
+        row["claim_id"] = claim_id
         row["document"] = document
         rows.append(row)
     return pd.DataFrame(rows)

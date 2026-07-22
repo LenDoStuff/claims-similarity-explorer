@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+import pandas as pd
+
+from src.config import AppConfig, ColumnConfig, quote_identifier
+from src.similarity_search import SearchFilters
+from src.snowflake_io import source_identifier
+from src.text_preprocessing import clean_text
+
+
+CORTEX_CATEGORICAL_FIELDS = (
+    "line_of_business",
+    "claim_type",
+    "cause_of_loss",
+    "country",
+    "claim_status",
+    "policy_type",
+)
+CORTEX_RANGE_FIELDS = (
+    "loss_year",
+    "reserve_amount",
+    "paid_amount",
+)
+
+
+@dataclass(frozen=True)
+class CortexSearchResult:
+    frame: pd.DataFrame
+    request_id: str
+
+
+@dataclass(frozen=True)
+class CortexFacets:
+    options: dict[str, list[str]]
+    ranges: dict[str, tuple[float | int | None, float | int | None]]
+
+
+def cortex_return_columns(columns: ColumnConfig) -> list[str]:
+    result = ["claim_id", "document"]
+    for _, field, _ in _optional_column_fields():
+        if getattr(columns, field):
+            result.append(field)
+    if columns.loss_date:
+        result.append("loss_year")
+    return list(dict.fromkeys(result))
+
+
+def build_cortex_filter(
+    filters: SearchFilters,
+    *,
+    exclude_claim_id: str | None = None,
+) -> dict[str, Any] | None:
+    clauses: list[dict[str, Any]] = []
+    for field in CORTEX_CATEGORICAL_FIELDS:
+        value = filters.equality.get(field)
+        if value not in (None, "", "All"):
+            clauses.append({"@eq": {field: value}})
+
+    for field, bounds in (
+        ("loss_year", filters.loss_year_range),
+        ("reserve_amount", filters.reserve_amount_range),
+        ("paid_amount", filters.paid_amount_range),
+    ):
+        lower, upper = bounds
+        if lower is not None:
+            clauses.append({"@gte": {field: lower}})
+        if upper is not None:
+            clauses.append({"@lte": {field: upper}})
+
+    if exclude_claim_id:
+        clauses.append({"@not": {"@primarykey": {"claim_id": clean_text(exclude_claim_id)}}})
+    if not clauses:
+        return None
+    if len(clauses) == 1:
+        return clauses[0]
+    return {"@and": clauses}
+
+
+def query_cortex_search(
+    config: AppConfig,
+    query_text: str,
+    *,
+    filters: SearchFilters,
+    limit: int,
+    exclude_claim_id: str | None = None,
+) -> CortexSearchResult:
+    config.validate_cortex_search()
+    query = clean_text(query_text)
+    if not query:
+        raise ValueError("Cortex Search query cannot be blank")
+    if not 1 <= limit <= 1000:
+        raise ValueError("Cortex Search limit must be between 1 and 1000")
+
+    session = create_snowflake_session()
+    try:
+        root = create_cortex_root(session)
+        service = (
+            root.databases[config.cortex_search.database]
+            .schemas[config.cortex_search.schema]
+            .cortex_search_services[config.cortex_search.service]
+        )
+        response = service.search(
+            query=query,
+            columns=cortex_return_columns(config.columns),
+            filter=build_cortex_filter(filters, exclude_claim_id=exclude_claim_id),
+            limit=limit,
+        )
+        return CortexSearchResult(
+            frame=cortex_results_to_frame(response.results),
+            request_id=clean_text(response.request_id),
+        )
+    finally:
+        session.close()
+
+
+def cortex_results_to_frame(results: list[dict[str, Any]]) -> pd.DataFrame:
+    rows = []
+    for rank, source_row in enumerate(results, start=1):
+        row = {
+            clean_text(key).casefold(): value
+            for key, value in source_row.items()
+            if clean_text(key).casefold() != "@scores"
+        }
+        scores = _casefold_mapping(source_row.get("@scores") or source_row.get("@SCORES") or {})
+        row["claim_id"] = clean_text(row.get("claim_id"))
+        row["document"] = clean_text(row.get("document"))
+        row["cortex_rank"] = rank
+        row["search_backend"] = "Snowflake Cortex"
+        for source_name, target_name in (
+            ("cosine_similarity", "cortex_cosine_similarity"),
+            ("text_match", "cortex_text_match"),
+            ("reranker_score", "cortex_reranker_score"),
+        ):
+            if source_name in scores:
+                row[target_name] = scores[source_name]
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def build_cortex_facets_query(config: AppConfig) -> str:
+    config.validate_source()
+    expressions = []
+    for field in CORTEX_CATEGORICAL_FIELDS:
+        source = getattr(config.columns, field)
+        if source:
+            expression = source_identifier(source)
+            expressions.append(
+                f"ARRAY_AGG(DISTINCT {expression}) WITHIN GROUP (ORDER BY {expression}) "
+                f"AS {quote_identifier(f'{field}_values')}"
+            )
+
+    if config.columns.loss_date:
+        loss_year = f"YEAR({source_identifier(config.columns.loss_date)})"
+        expressions.extend(
+            [
+                f"MIN({loss_year}) AS {quote_identifier('loss_year_min')}",
+                f"MAX({loss_year}) AS {quote_identifier('loss_year_max')}",
+            ]
+        )
+    for field in ("reserve_amount", "paid_amount"):
+        source = getattr(config.columns, field)
+        if source:
+            expression = source_identifier(source)
+            expressions.extend(
+                [
+                    f"MIN({expression}) AS {quote_identifier(f'{field}_min')}",
+                    f"MAX({expression}) AS {quote_identifier(f'{field}_max')}",
+                ]
+            )
+
+    description = source_identifier(config.columns.description)
+    selected = ", ".join(expressions) if expressions else f"COUNT(*) AS {quote_identifier('claim_count')}"
+    return (
+        f"SELECT {selected} FROM {source_identifier(config.snowflake_table)} "
+        f"WHERE {description} IS NOT NULL AND TRIM(TO_VARCHAR({description})) <> ''"
+    )
+
+
+def load_cortex_facets(config: AppConfig) -> CortexFacets:
+    session = create_snowflake_session()
+    try:
+        frame = session.sql(build_cortex_facets_query(config)).to_pandas()
+    finally:
+        session.close()
+    if frame.empty:
+        return CortexFacets(options={}, ranges={})
+
+    row = {clean_text(key).casefold(): value for key, value in frame.iloc[0].items()}
+    options = {
+        field: _facet_values(row.get(f"{field}_values"))
+        for field in CORTEX_CATEGORICAL_FIELDS
+        if f"{field}_values" in row
+    }
+    ranges = {
+        field: _facet_range(row.get(f"{field}_min"), row.get(f"{field}_max"), integer=field == "loss_year")
+        for field in CORTEX_RANGE_FIELDS
+        if f"{field}_min" in row and f"{field}_max" in row
+    }
+    return CortexFacets(options=options, ranges=ranges)
+
+
+def load_source_claim_description(config: AppConfig, claim_id: str) -> str | None:
+    config.validate_source()
+    normalized_id = clean_text(claim_id)
+    if not normalized_id:
+        raise ValueError("Claim ID cannot be blank")
+    claim_column = source_identifier(config.columns.claim_id)
+    description_column = source_identifier(config.columns.description)
+    query = (
+        f"SELECT {description_column} AS {quote_identifier('document')} "
+        f"FROM {source_identifier(config.snowflake_table)} "
+        f"WHERE TO_VARCHAR({claim_column}) = ? LIMIT 2"
+    )
+    session = create_snowflake_session()
+    try:
+        frame = session.sql(query, params=[normalized_id]).to_pandas()
+    finally:
+        session.close()
+    if frame.empty:
+        return None
+    if len(frame) > 1:
+        raise ValueError(f"Claim ID '{normalized_id}' is not unique in the Snowflake source table")
+    return clean_text(frame.iloc[0].get("document", frame.iloc[0].get("DOCUMENT"))) or None
+
+
+def create_snowflake_session() -> Any:
+    from snowflake.snowpark import Session
+
+    return Session.builder.create()
+
+
+def create_cortex_root(session: Any) -> Any:
+    from snowflake.core import Root
+
+    return Root(session)
+
+
+def _optional_column_fields() -> list[tuple[str, str, bool]]:
+    return [
+        ("Line of business", "line_of_business", False),
+        ("Claim type", "claim_type", False),
+        ("Cause of loss", "cause_of_loss", False),
+        ("Damaged object", "damaged_object", False),
+        ("Country", "country", False),
+        ("Claim status", "claim_status", False),
+        ("Loss date", "loss_date", False),
+        ("Reserve amount", "reserve_amount", False),
+        ("Paid amount", "paid_amount", False),
+        ("Currency", "currency", False),
+        ("Policy type", "policy_type", False),
+    ]
+
+
+def _casefold_mapping(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {clean_text(key).casefold(): item for key, item in value.items()}
+
+
+def _facet_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return sorted({clean_text(item) for item in value if clean_text(item)})
+
+
+def _facet_range(
+    minimum: Any,
+    maximum: Any,
+    *,
+    integer: bool,
+) -> tuple[float | int | None, float | int | None]:
+    if pd.isna(minimum) or pd.isna(maximum):
+        return (None, None)
+    if integer:
+        return (int(minimum), int(maximum))
+    return (float(minimum), float(maximum))

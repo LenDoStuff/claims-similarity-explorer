@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from html import escape
+from textwrap import dedent
 from typing import Any
 
 import pandas as pd
@@ -8,10 +9,16 @@ import streamlit as st
 
 from src.config import (
     AppConfig,
-    EmbeddingModelConfig,
-    RerankerModelConfig,
-    available_embedding_models,
-    available_reranker_models,
+    ModelConfig,
+    discover_embedding_models,
+    discover_reranker_models,
+)
+from src.cortex_search import (
+    CORTEX_CATEGORICAL_FIELDS,
+    CortexFacets,
+    load_cortex_facets,
+    load_source_claim_description,
+    query_cortex_search,
 )
 from src.similarity_search import (
     SearchFilters,
@@ -23,31 +30,49 @@ from src.similarity_search import (
 from src.text_preprocessing import clean_text
 
 
-def render_search_model_selector(config: AppConfig) -> EmbeddingModelConfig | None:
-    st.subheader("Search Configuration")
-    models = available_embedding_models()
+def render_model_selector(
+    config: AppConfig,
+    *,
+    heading: str | None,
+    key: str,
+) -> ModelConfig | None:
+    if heading:
+        st.subheader(heading)
+    models = discover_embedding_models()
     if not models:
         st.warning("No local embedding models were found in `models/embeddings`.")
         return None
+
+    models_by_key = {model.key: model for model in models}
     default_index = next(
         (index for index, model in enumerate(models) if model.key == config.model_key),
         0,
     )
     selected_key = st.selectbox(
         "Embedding model",
-        options=[model.key for model in models],
+        options=list(models_by_key),
         index=default_index,
-        format_func=lambda key: next(model.label for model in models if model.key == key),
+        format_func=lambda key: models_by_key[key].label,
+        key=key,
     )
-    return next(model for model in models if model.key == selected_key)
+    return models_by_key[selected_key]
 
 
-def render_search_page(
-    config: AppConfig,
-    selected_model: EmbeddingModelConfig,
+def render_retrieval_mode(config: AppConfig) -> str:
+    st.subheader("Search Configuration")
+    modes = ["Semantic", "BM25", "Hybrid"]
+    if config.cortex_search.enabled:
+        modes.append("Snowflake Cortex")
+    return st.selectbox("Retrieval mode", modes)
+
+
+def render_local_search_page(
+    selected_model: ModelConfig,
     collection: Any,
     claims_frame: pd.DataFrame,
     manifest: dict[str, Any],
+    *,
+    retrieval_mode: str,
 ) -> None:
     if claims_frame.empty:
         if manifest.get("collection_name") and manifest.get("index_hash"):
@@ -63,21 +88,23 @@ def render_search_page(
         return
 
     filters = render_filters(claims_frame)
-    index_model_name = selected_model.repo_id
-    index_model_path = selected_model.model_dir
-
-    top_n, retrieval_mode, keyword_algorithm, semantic_weight, candidate_pool, reranker_model, rerank_top_k = render_search_controls()
+    top_n, semantic_weight, candidate_pool, reranker_model, rerank_top_k = (
+        render_local_search_controls(retrieval_mode)
+    )
 
     st.subheader("Search")
-    st.caption(f"Using `{index_model_name}` from `{manifest.get('collection_name', '')}`.")
+    st.caption(f"Using `{selected_model.key}` from `{manifest.get('collection_name', '')}`.")
     query_source = st.radio("Query source", ["Free text", "Existing claim"], horizontal=True)
-    selected_claim = None
     query_text = ""
+    selected_claim = None
     if query_source == "Free text":
         query_text = st.text_area("Free-text claim description", height=130)
     else:
         selected_claim = existing_claim_selector(claims_frame)
-    search_clicked = st.button("Search", type="primary", use_container_width=True)
+
+    if not st.button("Search", type="primary", use_container_width=True):
+        st.info("Enter a claim description or select an existing claim, then run search.")
+        return
 
     source_claim_id = None
     search_text = clean_text(query_text)
@@ -87,14 +114,8 @@ def render_search_page(
             source_claim_id = selected_claim
             search_text = clean_text(source_row.iloc[0].get("document"))
 
-    if not search_clicked:
-        st.info("Enter a claim description or select an existing claim, then run search.")
-        return
     if not search_text:
-        if query_source == "Free text":
-            st.warning("Provide free text.")
-        else:
-            st.warning("Select an existing claim.")
+        st.warning("Provide free text." if query_source == "Free text" else "Select an existing claim.")
         return
 
     try:
@@ -102,7 +123,7 @@ def render_search_page(
         if retrieval_mode in {"Semantic", "Hybrid"}:
             from src.embeddings import load_embedding_model
 
-            model = load_embedding_model(str(index_model_path), index_model_name)
+            model = load_embedding_model(str(selected_model.model_dir))
             query_embedding = model.encode_queries([search_text])
             semantic_results = query_similar_claims(
                 collection,
@@ -114,7 +135,7 @@ def render_search_page(
             )
 
         bm25_results = pd.DataFrame()
-        if retrieval_mode in {"BM25", "Hybrid"} and keyword_algorithm == "BM25":
+        if retrieval_mode in {"BM25", "Hybrid"}:
             bm25_results = query_bm25_candidates(
                 claims_frame,
                 search_text,
@@ -133,36 +154,108 @@ def render_search_page(
             from src.embeddings import load_reranker_model
 
             rerank_candidates = results.head(rerank_top_k)
-            reranker = load_reranker_model(str(reranker_model.model_dir), reranker_model.repo_id)
-            rerank_scores = reranker.predict(search_text, rerank_candidates["document"].fillna("").astype(str).tolist())
+            reranker = load_reranker_model(str(reranker_model.model_dir))
+            rerank_scores = reranker.predict(
+                search_text,
+                rerank_candidates["document"].fillna("").astype(str).tolist(),
+            )
             results = apply_rerank_scores(rerank_candidates, rerank_scores)
-
-        results = results.head(top_n)
     except Exception as exc:
         st.error(f"Search failed: {exc}")
         return
 
+    results = results.head(top_n)
     if results.empty:
         st.warning("No matching claims found for the selected filters.")
         return
-
     render_result_cards(results, search_text, filters)
 
 
-def render_search_controls() -> tuple[int, str, str, float, int, RerankerModelConfig | None, int]:
-    reranker_models = available_reranker_models()
+def render_cortex_search_page(config: AppConfig) -> None:
+    try:
+        config.validate_cortex_search()
+        facets = load_cached_cortex_facets(config)
+    except Exception as exc:
+        st.error(f"Cortex Search configuration failed: {exc}")
+        return
+
+    filters = render_cortex_filters(facets)
+    top_n = st.slider("Top results", min_value=5, max_value=50, value=10, step=5)
+
+    st.subheader("Search")
+    service_name = ".".join(
+        [
+            config.cortex_search.database,
+            config.cortex_search.schema,
+            config.cortex_search.service,
+        ]
+    )
+    st.caption(f"Using Snowflake Cortex Search service `{service_name}`.")
+    query_source = st.radio("Query source", ["Free text", "Existing claim ID"], horizontal=True)
+    query_text = ""
+    source_claim_id = None
+    if query_source == "Free text":
+        query_text = st.text_area("Free-text claim description", height=130)
+    else:
+        source_claim_id = st.text_input("Existing claim ID")
+
+    if not st.button("Search", type="primary", use_container_width=True):
+        st.info("Enter a claim description or claim ID, then run search.")
+        return
+
+    try:
+        if query_source == "Existing claim ID":
+            if not clean_text(source_claim_id):
+                st.warning("Provide a claim ID.")
+                return
+            query_text = load_source_claim_description(config, source_claim_id)
+            if not query_text:
+                st.warning(f"Claim ID `{clean_text(source_claim_id)}` was not found.")
+                return
+        elif not clean_text(query_text):
+            st.warning("Provide free text.")
+            return
+
+        with st.spinner("Searching Snowflake Cortex..."):
+            response = query_cortex_search(
+                config,
+                query_text,
+                filters=filters,
+                limit=top_n,
+                exclude_claim_id=source_claim_id,
+            )
+    except Exception as exc:
+        st.error(f"Cortex Search failed: {exc}")
+        return
+
+    if response.frame.empty:
+        st.warning("No matching claims found for the selected filters.")
+        return
+    render_result_cards(
+        response.frame,
+        query_text,
+        filters,
+        backend="Snowflake Cortex",
+        request_id=response.request_id,
+    )
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_cached_cortex_facets(config: AppConfig) -> CortexFacets:
+    return load_cortex_facets(config)
+
+
+def render_local_search_controls(
+    retrieval_mode: str,
+) -> tuple[int, float, int, ModelConfig | None, int]:
+    reranker_models = discover_reranker_models()
     reranker_by_key = {model.key: model for model in reranker_models}
-    top, keyword, rerank, results = st.columns(4)
-    with top:
-        retrieval_mode = st.selectbox("Retrieval mode", ["Semantic", "BM25", "Hybrid"], index=0)
-    with keyword:
-        keyword_algorithm = st.selectbox("Keyword search algorithm", ["BM25"], index=0)
+    rerank, results = st.columns(2)
     with rerank:
-        rerank_options = ["Off"] + [model.key for model in reranker_models]
+        rerank_options = ["Off", *reranker_by_key]
         rerank_mode = st.selectbox(
             "Rerank model",
             rerank_options,
-            index=0,
             format_func=lambda key: "Off" if key == "Off" else reranker_by_key[key].label,
         )
     with results:
@@ -174,7 +267,7 @@ def render_search_controls() -> tuple[int, str, str, float, int, RerankerModelCo
     with middle:
         semantic_weight = 1.0
         if retrieval_mode == "Hybrid":
-            semantic_weight = st.slider("Semantic weight", min_value=0.0, max_value=1.0, value=0.7, step=0.05)
+            semantic_weight = st.slider("Semantic weight", 0.0, 1.0, 0.7, 0.05)
     with right:
         rerank_top_k = min(50, candidate_pool)
         if rerank_mode != "Off":
@@ -185,11 +278,19 @@ def render_search_controls() -> tuple[int, str, str, float, int, RerankerModelCo
                 value=min(max(50, top_n), candidate_pool),
                 step=5,
             )
+
     reranker_model = None if rerank_mode == "Off" else reranker_by_key[rerank_mode]
-    return top_n, retrieval_mode, keyword_algorithm, semantic_weight, candidate_pool, reranker_model, rerank_top_k
+    return top_n, semantic_weight, candidate_pool, reranker_model, rerank_top_k
 
 
-def render_result_cards(results: pd.DataFrame, query_text: str, filters: SearchFilters) -> None:
+def render_result_cards(
+    results: pd.DataFrame,
+    query_text: str,
+    filters: SearchFilters,
+    *,
+    backend: str = "Local",
+    request_id: str = "",
+) -> None:
     inject_result_card_css()
     filter_count = active_filter_count(filters)
     st.markdown(
@@ -201,6 +302,7 @@ def render_result_cards(results: pd.DataFrame, query_text: str, filters: SearchF
             </div>
             <div class="claim-results-toolbar">
                 <div class="claim-query-box">{escape(query_text)}</div>
+                <div class="claim-toolbar-pill">Backend: {escape(backend)}</div>
                 <div class="claim-toolbar-pill">Filters <span>{filter_count}</span></div>
                 <div class="claim-toolbar-pill">Sort by: Match score</div>
             </div>
@@ -211,38 +313,26 @@ def render_result_cards(results: pd.DataFrame, query_text: str, filters: SearchF
     )
     for rank, (_, row) in enumerate(results.iterrows(), start=1):
         st.markdown(result_card_html(rank, row), unsafe_allow_html=True)
+    if request_id:
+        st.caption(f"Snowflake request ID: `{request_id}`")
 
 
 def result_card_html(rank: int, row: pd.Series) -> str:
-    claim_id = escape(clean_text(row.get("claim_id") or row.get("id")))
+    claim_id = escape(clean_text(row.get("claim_id")))
     description = escape(result_description(row))
-    score = score_float(row.get("final_score", row.get("similarity", 0)))
-    score_text = format_score(score)
-    score_percent = max(0.0, min(score, 1.0)) * 100
-    chips = "".join(result_chip_html(row, field, label, status=(field == "claim_status")) for label, field in [
-        ("Line", "line_of_business"),
-        ("Type", "claim_type"),
-        ("Cause", "cause_of_loss"),
-        ("Object", "damaged_object"),
-        ("Country", "country"),
-        ("Status", "claim_status"),
-    ])
-    tiles = "".join(result_tile_html(row, field, label) for label, field in [
-        ("Reserve", "reserve_amount"),
-        ("Paid", "paid_amount"),
-        ("Loss date", "loss_date"),
-        ("Policy", "policy_type"),
-    ])
-    chips_html = f'<div class="claim-chip-row">{chips}</div>' if chips else ""
-    tiles_html = f'<div class="claim-tile-row">{tiles}</div>' if tiles else ""
-    scores_html = score_details_html(row)
-    return f"""
-    <div class="claim-result-card">
-        <div class="claim-card-top">
-            <div class="claim-card-identity">
-                <span class="claim-rank">#{rank}</span>
-                <span class="claim-id">{claim_id}</span>
+    cortex_result = clean_text(row.get("search_backend")) == "Snowflake Cortex"
+    if cortex_result:
+        score_block = """
+            <div class="claim-score-block claim-cortex-score-block">
+                <div class="claim-score-label">Managed retrieval</div>
+                <div class="claim-cortex-score">Snowflake Cortex</div>
             </div>
+        """
+    else:
+        score = score_float(row.get("final_score", row.get("similarity", 0)))
+        score_text = format_score(score)
+        score_percent = max(0.0, min(score, 1.0)) * 100
+        score_block = f"""
             <div class="claim-score-block">
                 <div class="claim-score-label">Match score</div>
                 <div class="claim-score-row">
@@ -250,13 +340,51 @@ def result_card_html(rank: int, row: pd.Series) -> str:
                     <div class="claim-score-track"><div style="width: {score_percent:.0f}%"></div></div>
                 </div>
             </div>
+        """
+    # Keep the nested score markup on one line. Streamlit's Markdown parser
+    # treats indented lines inside a block as a code fence otherwise.
+    score_block = " ".join(dedent(score_block).split())
+    chips = "".join(
+        result_chip_html(row, field, label, status=(field == "claim_status"))
+        for label, field in [
+            ("Line", "line_of_business"),
+            ("Type", "claim_type"),
+            ("Cause", "cause_of_loss"),
+            ("Object", "damaged_object"),
+            ("Country", "country"),
+            ("Status", "claim_status"),
+        ]
+    )
+    tiles = "".join(
+        result_tile_html(row, field, label)
+        for label, field in [
+            ("Reserve", "reserve_amount"),
+            ("Paid", "paid_amount"),
+            ("Loss date", "loss_date"),
+            ("Policy", "policy_type"),
+        ]
+    )
+    chips_html = f'<div class="claim-chip-row">{chips}</div>' if chips else ""
+    tiles_html = f'<div class="claim-tile-row">{tiles}</div>' if tiles else ""
+    scores_html = score_details_html(row)
+    card_html = dedent(
+        f"""
+        <div class="claim-result-card">
+        <div class="claim-card-top">
+            <div class="claim-card-identity">
+                <span class="claim-rank">#{rank}</span>
+                <span class="claim-id">{claim_id}</span>
+            </div>
+        __SCORE_BLOCK__
         </div>
         <div class="claim-description">{description}</div>
         {chips_html}
         {tiles_html}
         {scores_html}
-    </div>
-    """
+        </div>
+        """
+    ).strip()
+    return card_html.replace("__SCORE_BLOCK__", score_block)
 
 
 def result_chip_html(row: pd.Series, field: str, label: str, *, status: bool = False) -> str:
@@ -388,7 +516,6 @@ def inject_result_card_css() -> None:
             padding: 0.35rem 0.55rem;
             font-family: monospace;
             font-weight: 800;
-            letter-spacing: 0;
         }
         .claim-score-block {
             min-width: 310px;
@@ -408,6 +535,12 @@ def inject_result_card_css() -> None:
             color: #16a34a;
             font-size: 1.05rem;
             font-weight: 800;
+        }
+        .claim-cortex-score {
+            color: #0369a1;
+            font-size: 1.05rem;
+            font-weight: 800;
+            padding: 0.35rem 0;
         }
         .claim-score-track {
             height: 8px;
@@ -542,18 +675,21 @@ def inject_result_card_css() -> None:
 def result_description(row: pd.Series) -> str:
     document = clean_text(row.get("document"))
     prefix = "Claim description:"
-    if document.casefold().startswith(prefix.casefold()):
-        description = document[len(prefix):].strip()
-        marker = " line of business:"
-        marker_index = description.casefold().find(marker)
-        if marker_index >= 0:
-            description = description[:marker_index].strip()
-        return description
-    return document
+    if not document.casefold().startswith(prefix.casefold()):
+        return document
+    description = document[len(prefix):].strip()
+    marker_index = description.casefold().find(" line of business:")
+    return description[:marker_index].strip() if marker_index >= 0 else description
 
 
 def result_score_items(row: pd.Series) -> list[tuple[str, str]]:
     items = []
+    if "cortex_cosine_similarity" in row and pd.notna(row.get("cortex_cosine_similarity")):
+        items.append(("Cortex cosine similarity", format_score(row.get("cortex_cosine_similarity"))))
+    if "cortex_text_match" in row and pd.notna(row.get("cortex_text_match")):
+        items.append(("Cortex text match", format_score(row.get("cortex_text_match"))))
+    if "cortex_reranker_score" in row and pd.notna(row.get("cortex_reranker_score")):
+        items.append(("Cortex reranker", format_score(row.get("cortex_reranker_score"))))
     semantic_value = row.get("semantic_score")
     similarity_value = row.get("similarity")
     if positive_score(semantic_value):
@@ -570,18 +706,18 @@ def result_score_items(row: pd.Series) -> list[tuple[str, str]]:
 
 
 def positive_score(value: Any) -> bool:
-    try:
-        return pd.notna(value) and float(value) > 0
-    except (TypeError, ValueError):
-        return False
+    return (number := numeric_value(value)) is not None and number > 0
 
 
 def active_filter_count(filters: SearchFilters) -> int:
-    count = len(filters.equality)
-    count += int(filters.loss_year_range != (None, None))
-    count += int(filters.reserve_amount_range != (None, None))
-    count += int(filters.paid_amount_range != (None, None))
-    return count
+    return len(filters.equality) + sum(
+        bounds != (None, None)
+        for bounds in [
+            filters.loss_year_range,
+            filters.reserve_amount_range,
+            filters.paid_amount_range,
+        ]
+    )
 
 
 def format_score(value: Any) -> str:
@@ -589,31 +725,28 @@ def format_score(value: Any) -> str:
 
 
 def score_float(value: Any) -> float:
+    return numeric_value(value) or 0.0
+
+
+def numeric_value(value: Any) -> float | None:
     try:
-        return float(value)
+        return None if pd.isna(value) else float(value)
     except (TypeError, ValueError):
-        return 0.0
+        return None
 
 
 def format_metadata_value(field: str, value: Any) -> str:
-    if field in {"reserve_amount", "paid_amount"}:
-        try:
-            return f"{float(value):,.0f}"
-        except (TypeError, ValueError):
-            return clean_text(value)
-    if field == "loss_year":
-        try:
-            return str(int(float(value)))
-        except (TypeError, ValueError):
-            return clean_text(value)
+    number = numeric_value(value)
+    if field in {"reserve_amount", "paid_amount"} and number is not None:
+        return f"{number:,.0f}"
+    if field == "loss_year" and number is not None:
+        return str(int(number))
     return clean_text(value)
 
 
 def format_amount_html(row: pd.Series, field: str) -> str:
-    try:
-        amount = f"{float(row.get(field)):,.0f}"
-    except (TypeError, ValueError):
-        amount = escape(clean_text(row.get(field)))
+    number = numeric_value(row.get(field))
+    amount = f"{number:,.0f}" if number is not None else escape(clean_text(row.get(field)))
     currency = clean_text(row.get("currency"))
     symbols = {"EUR": "&euro;", "GBP": "&pound;", "USD": "$"}
     prefix = symbols.get(currency, f"{escape(currency)} " if currency else "")
@@ -621,23 +754,18 @@ def format_amount_html(row: pd.Series, field: str) -> str:
 
 
 def existing_claim_selector(frame: pd.DataFrame) -> str | None:
-    label_by_id = {}
+    claim_id_by_label = {}
     for _, row in frame.sort_values("claim_id").iterrows():
         claim_id = clean_text(row.get("claim_id"))
         summary = " | ".join(
-            clean_text(row.get(field))
+            value
             for field in ["line_of_business", "claim_type", "country", "claim_status"]
-            if clean_text(row.get(field))
+            if (value := clean_text(row.get(field)))
         )
-        label_by_id[claim_id] = f"{claim_id} - {summary}" if summary else claim_id
-    labels = [""] + list(label_by_id.values())
-    selected_label = st.selectbox("Existing claim", labels, index=0)
-    if not selected_label:
-        return None
-    for claim_id, label in label_by_id.items():
-        if label == selected_label:
-            return claim_id
-    return None
+        label = f"{claim_id} - {summary}" if summary else claim_id
+        claim_id_by_label[label] = claim_id
+    selected_label = st.selectbox("Existing claim", ["", *claim_id_by_label])
+    return claim_id_by_label.get(selected_label)
 
 
 def render_filters(frame: pd.DataFrame) -> SearchFilters:
@@ -645,11 +773,15 @@ def render_filters(frame: pd.DataFrame) -> SearchFilters:
         st.header("Filters")
         equality = {}
         for field in ["line_of_business", "claim_type", "cause_of_loss", "country", "claim_status", "policy_type"]:
-            if field in frame:
-                options = ["All"] + sorted(clean_text(value) for value in frame[field].dropna().unique() if clean_text(value))
-                value = st.selectbox(field.replace("_", " ").title(), options)
-                if value != "All":
-                    equality[field] = value
+            if field not in frame:
+                continue
+            options = [
+                "All",
+                *sorted(clean_text(value) for value in frame[field].dropna().unique() if clean_text(value)),
+            ]
+            value = st.selectbox(field.replace("_", " ").title(), options)
+            if value != "All":
+                equality[field] = value
 
         loss_year_range = numeric_range(frame, "loss_year", "Loss year", integer=True)
         reserve_range = numeric_range(frame, "reserve_amount", "Reserve amount")
@@ -661,6 +793,48 @@ def render_filters(frame: pd.DataFrame) -> SearchFilters:
         reserve_amount_range=reserve_range,
         paid_amount_range=paid_range,
     )
+
+
+def render_cortex_filters(facets: CortexFacets) -> SearchFilters:
+    with st.sidebar:
+        st.header("Filters")
+        equality = {}
+        for field in CORTEX_CATEGORICAL_FIELDS:
+            options = facets.options.get(field, [])
+            if not options:
+                continue
+            value = st.selectbox(field.replace("_", " ").title(), ["All", *options])
+            if value != "All":
+                equality[field] = value
+
+        loss_year_range = facet_numeric_range(facets, "loss_year", "Loss year", integer=True)
+        reserve_range = facet_numeric_range(facets, "reserve_amount", "Reserve amount")
+        paid_range = facet_numeric_range(facets, "paid_amount", "Paid amount")
+
+    return SearchFilters(
+        equality=equality,
+        loss_year_range=loss_year_range,
+        reserve_amount_range=reserve_range,
+        paid_amount_range=paid_range,
+    )
+
+
+def facet_numeric_range(
+    facets: CortexFacets,
+    field: str,
+    label: str,
+    *,
+    integer: bool = False,
+) -> tuple[int | float | None, int | float | None]:
+    low, high = facets.ranges.get(field, (None, None))
+    if low is None or high is None or low == high:
+        return (None, None)
+    if integer:
+        low, high = int(low), int(high)
+    else:
+        low, high = float(low), float(high)
+    selected = st.slider(label, min_value=low, max_value=high, value=(low, high))
+    return (None, None) if selected == (low, high) else selected
 
 
 def numeric_range(
@@ -680,6 +854,4 @@ def numeric_range(
     if low == high:
         return (None, None)
     selected = st.slider(label, min_value=low, max_value=high, value=(low, high))
-    if selected == (low, high):
-        return (None, None)
-    return selected
+    return (None, None) if selected == (low, high) else selected
