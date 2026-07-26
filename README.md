@@ -1,10 +1,12 @@
 # Claims Search
 
-Python + Streamlit app for searching insurance claims with local semantic, BM25, and hybrid retrieval or optional Snowflake Cortex Search.
+Streamlit application for searching insurance claims with Snowflake Cortex Search.
 
-Local search uses Snowflake for ingestion and then reads claim documents, embeddings, and metadata from persistent ChromaDB. The optional Cortex Search mode queries a configured Snowflake Cortex Search service directly and does not require a local index.
+The application queries a configured Cortex Search service directly. It supports claim-description, damaged-object, and cause-of-loss search with Keyword, Semantic, and Hybrid modes plus Snowflake's managed reranker.
 
 ## Setup
+
+Create an environment and install the project:
 
 ```powershell
 python -m venv .venv
@@ -12,74 +14,51 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
-The public repository includes the smallest local embedding model and the local reranker:
-
-```text
-models/embeddings/multilingual-e5-small/
-models/rerankers/mmarco-mMiniLMv2-L12-H384-v1/
-```
-
-The app scans `models/embeddings/` and `models/rerankers/` at startup. Add another local model folder there and it appears in Streamlit without changing code. Model scanning does not load weights; weights are loaded only for indexing, search, or reranking. The app expects local Sentence Transformers models and does not call an external embedding or reranking API at runtime.
-
-## Run the Local Demo
-
-The repository includes a 100-row dummy claims table at `data/dummy_claims.csv`, with varied descriptions, causes of loss, lines of business, currencies, countries, and claim severities. Build a completely local Chroma index and run a sample semantic search with:
-
-```powershell
-python -m scripts.run_local_demo
-```
-
-This path reads the CSV directly and does not create a Snowflake session or require Snowflake credentials. Demo indexes and manifests are written under the ignored `.demo/` directory so they cannot replace the normal app data.
-
-To browse the dummy index in Streamlit, run:
-
-```powershell
-python -m streamlit run app/local_demo_app.py
-```
-
 ## Snowflake Connection
 
-The app connects with Snowpark using Snowflake's native local connection files. It does not read Snowflake credentials from the repo.
+The application uses Snowpark's default Snowflake connection. Credentials are not stored in this repository.
 
-On Windows, keep credentials in:
+On Windows, define the connection in:
+
+```text
+C:\Users\<username>\AppData\Local\Snowflake\connections.toml
+```
+
+For example:
 
 ```toml
-# C:\Users\<username>\AppData\Local\Snowflake\connections.toml
-[myconnection]
-account = "myorganization-myaccount"
-user = "jdoe"
-password = "..."
-warehouse = "COMPUTE_WH"
-database = "CLAIMS"
-schema = "CLAIMS_META"
-role = "..."
+[claims]
+account = "my_account"
+user = "my_user"
+password = "my_password"
+role = "CLAIMS_APP_ROLE"
+warehouse = "CLAIMS_WH"
+database = "CLAIMS_DB"
+schema = "SEARCH"
 ```
 
-Set the default connection in the Snowflake config file:
+Set the default connection in:
+
+```text
+C:\Users\<username>\AppData\Local\Snowflake\config.toml
+```
 
 ```toml
-# C:\Users\<username>\AppData\Local\Snowflake\config.toml
-default_connection_name = "myconnection"
+default_connection_name = "claims"
 ```
 
-Snowpark creates sessions with:
+## Application Configuration
 
-```python
-Session.builder.create()
-```
-
-The table and column mapping live in the tracked repo file `app_config.toml`:
+Set the source table, Cortex Search service, and source-column mappings in `app_config.toml`:
 
 ```toml
 [snowflake]
-table = "SCHADEN"
-row_limit = 1000
+table = "CLAIMS"
 
 [cortex_search]
-enabled = false
-database = ""
-schema = ""
-service = ""
+database = "CLAIMS_DB"
+schema = "SEARCH"
+service = "CLAIMS_SERVICE"
 
 [columns]
 claim_id = "claim_id"
@@ -97,87 +76,43 @@ currency = "currency"
 policy_type = "policy_type"
 ```
 
-`claim_id` and `description` are required for local indexing. Cortex Search additionally requires `damaged_object` and `cause_of_loss`. Other optional metadata mappings can be empty to skip selecting, filtering, and rendering those fields. `row_limit` is optional; when set, local test indexing uses `SAMPLE (N ROWS)` to load a random Snowflake subset instead of the full table.
+`claim_id`, `description`, `damaged_object`, and `cause_of_loss` are required. Other mappings can be blank when the corresponding metadata is unavailable.
 
-## Snowflake Cortex Search
+## Cortex Search Service
 
-Cortex Search is disabled by default. When enabled, `Snowflake Cortex` becomes the default search backend and `Local test` remains available separately. The Search field dropdown targets claim description, damaged object, or cause of loss through its text and vector indexes without loading a local embedding model or Chroma collection.
+Run `notebooks/cortex_search_setup.ipynb` to create and validate the service. The notebook:
 
-The Cortex UI provides Keyword, Semantic, and Hybrid modes and an on/off control for Snowflake's managed reranker. The defaults are Hybrid with reranking on.
+- creates text and vector indexes for claim description, damaged object, and cause of loss;
+- defines `claim_id` as the primary key;
+- grants the application role access to the service;
+- validates REST, SQL preview, and Python API queries;
+- prints the `[cortex_search]` configuration block for `app_config.toml`.
 
-The setup walkthrough is in [`notebooks/cortex_search_setup.ipynb`](notebooks/cortex_search_setup.ipynb). It covers:
+Creating and retaining a Cortex Search service incurs Snowflake embedding, refresh, serving, and storage costs.
 
-- Creator and application-role grants.
-- An optional dedicated X-Small refresh warehouse.
-- Text and vector indexes for claim description, damaged object, and cause of loss.
-- Canonical result columns, filterable attributes, and a text primary key.
-- Explicit Cortex service creation and validation with `SEARCH_PREVIEW`.
-- Low-latency application queries with `snowflake.core.Root`.
-- Component scores, request IDs, owner-rights security, and ongoing service cost.
+The application role needs:
 
-The notebook uses `CREATE OR REPLACE`, which temporarily makes the old service unavailable while Snowflake builds the new index. Review the generated SQL and required privileges before explicitly enabling the creation cell; service creation and refresh incur Snowflake cost. After the notebook recreates and validates the service, enable it in `app_config.toml`:
+- `USAGE` on the service database and schema;
+- `USAGE` on the Cortex Search service;
+- `SELECT` on the source table for filter facets and existing-claim lookup.
 
-```toml
-[cortex_search]
-enabled = true
-database = "CLAIMS"
-schema = "CLAIMS_META"
-service = "CLAIMS_SIMILARITY_SEARCH"
-```
-
-The application uses the same default local Snowflake connection profile as ingestion. The application role needs `USAGE` on the service database, schema, and Cortex Search service. It also needs `SELECT` on the configured source table because the independent Cortex UI loads filter facets and resolves typed claim IDs directly from Snowflake. Cortex searches the full service contents and ignores the local `snowflake.row_limit` ingestion setting.
-
-If Cortex configuration, facets, claim lookup, or search fails, the page shows the Snowflake error and does not fall back to local retrieval.
-
-## Build the Local Index
-
-```powershell
-python -m scripts.build_chroma_index
-```
-
-This loads Snowflake rows, hashes the prepared records and selected model folder, then reuses an existing matching Chroma collection or builds a new versioned collection:
-
-- Loads selected columns from Snowflake through Snowpark Python, using `snowflake.row_limit` when configured.
-- Cleans claim text.
-- Builds embedding text from claim description, damaged object, and cause of loss only.
-- Embeds with `models/embeddings/multilingual-e5-small/` by default.
-- Persists records to `chroma_db/`.
-- Writes the active per-model manifest, for example `artifacts/index_manifest_multilingual_e5_small.json`.
-
-To build the index with another local embedding model, place it under `models/embeddings/` and pass the folder name:
-
-```powershell
-python -m scripts.build_chroma_index --model-key multilingual-e5-base
-python -m scripts.build_chroma_index --model-key multilingual-e5-large
-```
-
-Search uses the active manifest for the selected embedding model. If the same Snowflake rows and model fingerprint are indexed again, embedding is skipped and the existing Chroma collection is reused.
-
-The same indexing flow is available in Streamlit on the `Index Setup` tab. Indexing only runs after clicking `Load or refresh index`; the app does not rebuild Chroma on startup.
-
-## Run the App
+## Run
 
 ```powershell
 python -m streamlit run app/streamlit_app.py
 ```
 
-Pages:
+The application provides:
 
-- Claims Search
-- Index Setup
-- Data & Embedding Diagnostics
-
-Claims Search is the default page. When configured, Snowflake Cortex is the default backend with field selection, Keyword, Semantic, Hybrid, and managed-reranker controls. The Local test backend retains semantic, BM25, hybrid, and local cross-encoder options. Index Setup manages the local test index, and Diagnostics includes a smoke-test button for the active local model.
+- search by free text or existing claim ID;
+- selectable claim description, damaged object, or cause of loss search;
+- Keyword, Semantic, and Hybrid retrieval;
+- optional Snowflake managed reranking;
+- categorical and numeric filters;
+- result cards with claim metadata and available Cortex score components.
 
 ## Tests
 
 ```powershell
-pytest
+python -m pytest
 ```
-
-## Notes
-
-- Claims are searchable when at least one of claim description, damaged object, or cause of loss contains text.
-- Claim ID, handler-like fields, payment amounts, reserve amounts, and statuses are metadata, not embedding text.
-- BM25 and cross-encoder reranking are local experiment options for comparing search setups.
-- Cross-encoder reranking may be slower on CPU.

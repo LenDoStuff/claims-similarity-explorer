@@ -8,22 +8,22 @@ import pytest
 from src.config import AppConfig, CortexSearchConfig
 from src.cortex_search import (
     CortexFacets,
+    SearchFilters,
     build_cortex_facets_query,
     build_cortex_filter,
     build_cortex_scoring_config,
+    clean_text,
     cortex_results_to_frame,
     load_cortex_facets,
     load_source_claim_search_text,
     query_cortex_search,
 )
-from src.similarity_search import SearchFilters
 
 
 def cortex_config() -> AppConfig:
     return AppConfig(
         snowflake_table="CLAIMS",
         cortex_search=CortexSearchConfig(
-            enabled=True,
             database="CLAIMS_DB",
             schema="SEARCH",
             service="CLAIMS_SERVICE",
@@ -77,8 +77,14 @@ def test_cortex_results_preserve_rank_and_component_scores() -> None:
     assert frame["cortex_rank"].tolist() == [1, 2]
     assert frame.iloc[0]["cortex_cosine_similarity"] == pytest.approx(0.81)
     assert frame.iloc[0]["cortex_text_match"] == pytest.approx(2.4)
-    assert frame.iloc[0]["document"] == "Pipe leakage"
+    assert frame.iloc[0]["claim_description"] == "Pipe leakage"
     assert "final_score" not in frame
+
+
+def test_clean_text_collapses_whitespace_and_handles_missing() -> None:
+    assert clean_text("  Wasser\n\nschaden\t in   Halle  ") == "Wasser schaden in Halle"
+    assert clean_text(None) == ""
+    assert clean_text(float("nan")) == ""
 
 
 def test_build_cortex_facets_query_uses_one_aggregate_query() -> None:

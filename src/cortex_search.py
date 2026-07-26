@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
 
 from src.config import AppConfig, ColumnConfig, quote_identifier
-from src.similarity_search import SearchFilters
-from src.snowflake_io import source_identifier
-from src.text_preprocessing import clean_text
 
 
 CORTEX_SEARCH_FIELDS = (
@@ -30,6 +28,21 @@ CORTEX_RANGE_FIELDS = (
     "reserve_amount",
     "paid_amount",
 )
+SEARCH_FIELD_LABELS = {
+    "claim_description": "Claim description",
+    "damaged_object": "Damaged object",
+    "cause_of_loss": "Cause of loss",
+}
+SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+WHITESPACE_RE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class SearchFilters:
+    equality: dict[str, Any] = field(default_factory=dict)
+    loss_year_range: tuple[int | None, int | None] = (None, None)
+    reserve_amount_range: tuple[float | None, float | None] = (None, None)
+    paid_amount_range: tuple[float | None, float | None] = (None, None)
 
 
 @dataclass(frozen=True)
@@ -164,9 +177,7 @@ def cortex_results_to_frame(results: list[dict[str, Any]]) -> pd.DataFrame:
         scores = _casefold_mapping(source_row.get("@scores") or source_row.get("@SCORES") or {})
         row["claim_id"] = clean_text(row.get("claim_id"))
         row["claim_description"] = clean_text(row.get("claim_description"))
-        row["document"] = row["claim_description"]
         row["cortex_rank"] = rank
-        row["search_backend"] = "Snowflake Cortex"
         for source_name, target_name in (
             ("cosine_similarity", "cortex_cosine_similarity"),
             ("text_match", "cortex_text_match"),
@@ -295,6 +306,21 @@ def create_cortex_root(session: Any) -> Any:
     from snowflake.core import Root
 
     return Root(session)
+
+
+def clean_text(value: Any) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    text = str(value).replace("\x00", " ")
+    return WHITESPACE_RE.sub(" ", text).strip()
+
+
+def source_identifier(identifier: str) -> str:
+    if identifier.startswith('"') and identifier.endswith('"'):
+        return identifier
+    if SAFE_IDENTIFIER_RE.match(identifier):
+        return identifier
+    return quote_identifier(identifier)
 
 
 def _optional_column_fields() -> list[tuple[str, str, bool]]:

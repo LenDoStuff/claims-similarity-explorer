@@ -1,9 +1,7 @@
 [snowflake]
 table = "SCHADEN"
-row_limit = 1000
 
 [cortex_search]
-enabled = false
 database = ""
 schema = ""
 service = ""

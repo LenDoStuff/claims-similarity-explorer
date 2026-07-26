@@ -32,4 +32,3 @@ def test_cortex_setup_notebook_contains_setup_and_query_workflow() -> None:
     assert ".cortex_search_services[SERVICE_NAME]" in source
     assert "response.request_id" in source
     assert "[cortex_search]" in source
-    assert "enabled = true" in source
