@@ -9,6 +9,9 @@ NOTEBOOK_PATH = Path(__file__).resolve().parents[1] / "notebooks" / "cortex_sear
 
 def test_cortex_setup_notebook_contains_setup_and_query_workflow() -> None:
     notebook = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    for index, cell in enumerate(notebook["cells"]):
+        if cell.get("cell_type") == "code":
+            compile("".join(cell.get("source", [])), f"cell-{index}", "exec")
     source = "\n".join(
         "".join(cell.get("source", []))
         for cell in notebook["cells"]
@@ -16,12 +19,13 @@ def test_cortex_setup_notebook_contains_setup_and_query_workflow() -> None:
 
     assert notebook["nbformat"] == 4
     assert "CREATE OR REPLACE CORTEX SEARCH SERVICE" in source
-    assert "PRIMARY KEY (claim_id)" in source
-    assert "TEXT INDEXES claim_description, damaged_object, cause_of_loss" in source
+    assert "PRIMARY KEY ({source_identifier(columns.claim_id)})" in source
+    assert "TEXT INDEXES {text_index_sql}" in source
     assert "VECTOR INDEXES" in source
-    assert "claim_description (model=" in source
-    assert "damaged_object (model=" in source
-    assert "cause_of_loss (model=" in source
+    assert "search_fields = [columns.description, columns.damaged_object, columns.cause_of_loss]" in source
+    assert "vector_index_sql" in source
+    assert "multi_index_query': {columns.description" in source
+    assert "TEXT INDEXES claim_description" not in source
     assert "search_predicate" in source
     assert "'scoring_config'" in source
     assert "text_boosts" not in source

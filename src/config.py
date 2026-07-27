@@ -54,26 +54,25 @@ class CortexSearchConfig:
 
 @dataclass(frozen=True)
 class ColumnConfig:
-    claim_id: str = "claim_id"
-    description: str = "claim_description"
-    line_of_business: str = "line_of_business"
-    claim_type: str = "claim_type"
-    cause_of_loss: str = "cause_of_loss"
-    damaged_object: str = "damaged_object"
-    country: str = "country"
-    claim_status: str = "claim_status"
-    loss_date: str = "loss_date"
-    reserve_amount: str = "reserve_amount"
-    paid_amount: str = "paid_amount"
-    currency: str = "currency"
-    policy_type: str = "policy_type"
+    claim_id: str = ""
+    description: str = ""
+    line_of_business: str = ""
+    claim_type: str = ""
+    cause_of_loss: str = ""
+    damaged_object: str = ""
+    country: str = ""
+    claim_status: str = ""
+    loss_date: str = ""
+    reserve_amount: str = ""
+    paid_amount: str = ""
+    currency: str = ""
+    policy_type: str = ""
 
     @classmethod
     def from_mapping(cls, values: dict[str, Any]) -> "ColumnConfig":
-        defaults = cls()
         return cls(
             **{
-                key: str(values.get(key, getattr(defaults, key))).strip()
+                key: str(values.get(key, "")).strip()
                 for _, key, _ in COLUMN_MAPPING_FIELDS
             }
         )

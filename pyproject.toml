@@ -12,7 +12,7 @@ dependencies = [
     "pandas>=2.2",
     "snowflake-snowpark-python[pandas]>=1.30",
     "snowflake>=1.6",
-    "streamlit>=1.48",
+    "streamlit>=1.50",
 ]
 
 [project.optional-dependencies]

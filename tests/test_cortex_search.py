@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from src.config import AppConfig, CortexSearchConfig
+from src.config import AppConfig, ColumnConfig, CortexSearchConfig
 from src.cortex_search import (
     CortexFacets,
     SearchFilters,
@@ -13,6 +13,7 @@ from src.cortex_search import (
     build_cortex_filter,
     build_cortex_scoring_config,
     clean_text,
+    create_snowflake_session,
     cortex_results_to_frame,
     load_cortex_facets,
     load_source_claim_search_text,
@@ -23,6 +24,21 @@ from src.cortex_search import (
 def cortex_config() -> AppConfig:
     return AppConfig(
         snowflake_table="CLAIMS",
+        columns=ColumnConfig(
+            claim_id="claim_id",
+            description="claim_description",
+            line_of_business="line_of_business",
+            claim_type="claim_type",
+            cause_of_loss="cause_of_loss",
+            damaged_object="damaged_object",
+            country="country",
+            claim_status="claim_status",
+            loss_date="loss_date",
+            reserve_amount="reserve_amount",
+            paid_amount="paid_amount",
+            currency="currency",
+            policy_type="policy_type",
+        ),
         cortex_search=CortexSearchConfig(
             database="CLAIMS_DB",
             schema="SEARCH",
@@ -39,7 +55,11 @@ def test_build_cortex_filter_composes_equality_ranges_and_exclusion() -> None:
         paid_amount_range=(None, 500.0),
     )
 
-    result = build_cortex_filter(filters, exclude_claim_id="C-1")
+    result = build_cortex_filter(
+        filters,
+        cortex_config().columns,
+        exclude_claim_id="C-1",
+    )
 
     assert result == {
         "@and": [
@@ -70,14 +90,15 @@ def test_cortex_results_preserve_rank_and_component_scores() -> None:
                 },
             },
             {"claim_id": "C-1", "claim_description": "Water damage"},
-        ]
+        ],
+        cortex_config().columns,
     )
 
     assert frame["claim_id"].tolist() == ["C-2", "C-1"]
     assert frame["cortex_rank"].tolist() == [1, 2]
     assert frame.iloc[0]["cortex_cosine_similarity"] == pytest.approx(0.81)
     assert frame.iloc[0]["cortex_text_match"] == pytest.approx(2.4)
-    assert frame.iloc[0]["claim_description"] == "Pipe leakage"
+    assert frame.iloc[0]["description"] == "Pipe leakage"
     assert "final_score" not in frame
 
 
@@ -98,6 +119,31 @@ def test_build_cortex_facets_query_uses_one_aggregate_query() -> None:
     assert "TRIM(TO_VARCHAR(damaged_object)) <> ''" in query
     assert "TRIM(TO_VARCHAR(cause_of_loss)) <> ''" in query
     assert " OR " in query
+
+
+def test_build_cortex_facets_query_uses_only_configured_source_columns() -> None:
+    config = AppConfig(
+        snowflake_table="CUSTOM_CLAIMS",
+        columns=ColumnConfig(
+            claim_id="CASE_KEY",
+            description="LOSS_NARRATIVE",
+            damaged_object="DAMAGED_ASSET",
+            cause_of_loss="LOSS_CAUSE",
+        ),
+        cortex_search=CortexSearchConfig(
+            database="CLAIMS_DB",
+            schema="SEARCH",
+            service="CLAIMS_SERVICE",
+        ),
+    )
+
+    query = build_cortex_facets_query(config)
+
+    assert "FROM CUSTOM_CLAIMS" in query
+    assert "TO_VARCHAR(LOSS_NARRATIVE)" in query
+    assert "TO_VARCHAR(DAMAGED_ASSET)" in query
+    assert "TO_VARCHAR(LOSS_CAUSE)" in query
+    assert "claim_description" not in query
 
 
 @pytest.mark.parametrize(
@@ -138,17 +184,30 @@ class FakeSession:
     def __init__(self, frame: pd.DataFrame | None = None) -> None:
         self.frame = frame if frame is not None else pd.DataFrame()
         self.calls = []
-        self.closed = False
 
     def sql(self, query: str, params=None) -> FakeQuery:
         self.calls.append((query, params))
         return FakeQuery(self.frame)
 
-    def close(self) -> None:
-        self.closed = True
+
+def test_create_snowflake_session_uses_streamlit_connection(monkeypatch) -> None:
+    session = FakeSession()
+    calls = []
+
+    class FakeConnection:
+        def session(self):
+            return session
+
+    monkeypatch.setattr(
+        "streamlit.connection",
+        lambda name: calls.append(name) or FakeConnection(),
+    )
+
+    assert create_snowflake_session() is session
+    assert calls == ["snowflake"]
 
 
-def test_load_cortex_facets_parses_values_and_closes_session(monkeypatch) -> None:
+def test_load_cortex_facets_parses_values(monkeypatch) -> None:
     session = FakeSession(
         pd.DataFrame(
             [
@@ -172,15 +231,14 @@ def test_load_cortex_facets_parses_values_and_closes_session(monkeypatch) -> Non
     )
     assert len(session.calls) == 1
     assert "cause_of_loss_values" not in session.calls[0][0]
-    assert session.closed
 
 
-def test_load_source_claim_search_text_combines_fields_and_closes_session(monkeypatch) -> None:
+def test_load_source_claim_search_text_combines_fields(monkeypatch) -> None:
     session = FakeSession(
         pd.DataFrame(
             [
                 {
-                    "claim_description": "Warehouse pipe leakage",
+                    "description": "Warehouse pipe leakage",
                     "damaged_object": "Stored goods",
                     "cause_of_loss": "Burst pipe",
                 }
@@ -192,22 +250,36 @@ def test_load_source_claim_search_text_combines_fields_and_closes_session(monkey
     result = load_source_claim_search_text(cortex_config(), "C-9")
 
     assert result == "Warehouse pipe leakage\nStored goods\nBurst pipe"
-    assert 'AS "claim_description"' in session.calls[0][0]
+    assert 'AS "description"' in session.calls[0][0]
     assert 'AS "damaged_object"' in session.calls[0][0]
     assert 'AS "cause_of_loss"' in session.calls[0][0]
     assert session.calls[0][1] == ["C-9"]
-    assert session.closed
 
 
-def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> None:
+def test_query_cortex_search_calls_service(monkeypatch) -> None:
     session = FakeSession()
     calls = []
+    config = AppConfig(
+        snowflake_table="CUSTOM_CLAIMS",
+        columns=ColumnConfig(
+            claim_id="CASE_KEY",
+            description="LOSS_NARRATIVE",
+            damaged_object="DAMAGED_ASSET",
+            cause_of_loss="LOSS_CAUSE",
+            country="COUNTRY_CODE",
+        ),
+        cortex_search=CortexSearchConfig(
+            database="CLAIMS_DB",
+            schema="SEARCH",
+            service="CLAIMS_SERVICE",
+        ),
+    )
 
     class FakeService:
         def search(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
-                results=[{"claim_id": "C-2", "claim_description": "Pipe leakage"}],
+                results=[{"CASE_KEY": "C-2", "LOSS_NARRATIVE": "Pipe leakage"}],
                 request_id="request-123",
             )
 
@@ -227,7 +299,7 @@ def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> No
     monkeypatch.setattr("src.cortex_search.create_cortex_root", lambda _: root)
 
     result = query_cortex_search(
-        cortex_config(),
+        config,
         "water leakage",
         filters=SearchFilters(equality={"country": "DE"}),
         limit=7,
@@ -238,17 +310,18 @@ def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> No
 
     assert result.request_id == "request-123"
     assert result.frame["claim_id"].tolist() == ["C-2"]
+    assert result.frame["description"].tolist() == ["Pipe leakage"]
     assert calls[0]["multi_index_query"] == {
-        "damaged_object": [{"text": "water leakage"}]
+        "DAMAGED_ASSET": [{"text": "water leakage"}]
     }
     assert "query" not in calls[0]
-    assert calls[0]["filter"] == {"@eq": {"country": "DE"}}
+    assert calls[0]["filter"] == {"@eq": {"COUNTRY_CODE": "DE"}}
     assert calls[0]["limit"] == 7
     assert calls[0]["columns"][:4] == [
-        "claim_id",
-        "claim_description",
-        "damaged_object",
-        "cause_of_loss",
+        "CASE_KEY",
+        "LOSS_NARRATIVE",
+        "DAMAGED_ASSET",
+        "LOSS_CAUSE",
     ]
     assert calls[0]["scoring_config"]["weights"] == {
         "texts": 1,
@@ -256,10 +329,9 @@ def test_query_cortex_search_calls_service_and_closes_session(monkeypatch) -> No
         "reranker": 0,
     }
     assert calls[0]["scoring_config"]["reranker"] == "none"
-    assert session.closed
 
 
-def test_query_cortex_search_closes_session_when_service_fails(monkeypatch) -> None:
+def test_query_cortex_search_surfaces_service_failure(monkeypatch) -> None:
     session = FakeSession()
 
     class FailingService:
@@ -282,5 +354,3 @@ def test_query_cortex_search_closes_session_when_service_fails(monkeypatch) -> N
 
     with pytest.raises(RuntimeError, match="service unavailable"):
         query_cortex_search(cortex_config(), "query", filters=SearchFilters(), limit=5)
-
-    assert session.closed

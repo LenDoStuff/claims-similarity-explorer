@@ -11,7 +11,7 @@ from src.config import AppConfig, ColumnConfig, quote_identifier
 
 
 CORTEX_SEARCH_FIELDS = (
-    "claim_description",
+    "description",
     "damaged_object",
     "cause_of_loss",
 )
@@ -29,7 +29,7 @@ CORTEX_RANGE_FIELDS = (
     "paid_amount",
 )
 SEARCH_FIELD_LABELS = {
-    "claim_description": "Claim description",
+    "description": "Claim description",
     "damaged_object": "Damaged object",
     "cause_of_loss": "Cause of loss",
 }
@@ -58,10 +58,16 @@ class CortexFacets:
 
 
 def cortex_return_columns(columns: ColumnConfig) -> list[str]:
-    result = ["claim_id", *CORTEX_SEARCH_FIELDS]
+    result = [
+        columns.claim_id,
+        columns.description,
+        columns.damaged_object,
+        columns.cause_of_loss,
+    ]
     for _, field, _ in _optional_column_fields():
-        if getattr(columns, field):
-            result.append(field)
+        source = getattr(columns, field)
+        if source:
+            result.append(source)
     if columns.loss_date:
         result.append("loss_year")
     return list(dict.fromkeys(result))
@@ -91,28 +97,40 @@ def build_cortex_scoring_config(
 
 def build_cortex_filter(
     filters: SearchFilters,
+    columns: ColumnConfig,
     *,
     exclude_claim_id: str | None = None,
 ) -> dict[str, Any] | None:
     clauses: list[dict[str, Any]] = []
     for field in CORTEX_CATEGORICAL_FIELDS:
         value = filters.equality.get(field)
-        if value not in (None, "", "All"):
-            clauses.append({"@eq": {field: value}})
+        source = getattr(columns, field)
+        if source and value not in (None, "", "All"):
+            clauses.append({"@eq": {source: value}})
 
-    for field, bounds in (
+    for source, bounds in (
         ("loss_year", filters.loss_year_range),
-        ("reserve_amount", filters.reserve_amount_range),
-        ("paid_amount", filters.paid_amount_range),
+        (columns.reserve_amount, filters.reserve_amount_range),
+        (columns.paid_amount, filters.paid_amount_range),
     ):
+        if not source:
+            continue
         lower, upper = bounds
         if lower is not None:
-            clauses.append({"@gte": {field: lower}})
+            clauses.append({"@gte": {source: lower}})
         if upper is not None:
-            clauses.append({"@lte": {field: upper}})
+            clauses.append({"@lte": {source: upper}})
 
     if exclude_claim_id:
-        clauses.append({"@not": {"@primarykey": {"claim_id": clean_text(exclude_claim_id)}}})
+        clauses.append(
+            {
+                "@not": {
+                    "@primarykey": {
+                        columns.claim_id: clean_text(exclude_claim_id),
+                    }
+                }
+            }
+        )
     if not clauses:
         return None
     if len(clauses) == 1:
@@ -126,7 +144,7 @@ def query_cortex_search(
     *,
     filters: SearchFilters,
     limit: int,
-    search_field: str = "claim_description",
+    search_field: str = "description",
     mode: str = "Hybrid",
     rerank: bool = True,
     exclude_claim_id: str | None = None,
@@ -141,42 +159,60 @@ def query_cortex_search(
         raise ValueError("Cortex Search limit must be between 1 and 1000")
 
     session = create_snowflake_session()
-    try:
-        root = create_cortex_root(session)
-        service = (
-            root.databases[config.cortex_search.database]
-            .schemas[config.cortex_search.schema]
-            .cortex_search_services[config.cortex_search.service]
-        )
-        response = service.search(
-            multi_index_query={search_field: [{"text": query}]},
-            columns=cortex_return_columns(config.columns),
-            filter=build_cortex_filter(filters, exclude_claim_id=exclude_claim_id),
-            scoring_config=build_cortex_scoring_config(
-                mode,
-                rerank=rerank,
-            ),
-            limit=limit,
-        )
-        return CortexSearchResult(
-            frame=cortex_results_to_frame(response.results),
-            request_id=clean_text(response.request_id),
-        )
-    finally:
-        session.close()
+    root = create_cortex_root(session)
+    service = (
+        root.databases[config.cortex_search.database]
+        .schemas[config.cortex_search.schema]
+        .cortex_search_services[config.cortex_search.service]
+    )
+    response = service.search(
+        multi_index_query={getattr(config.columns, search_field): [{"text": query}]},
+        columns=cortex_return_columns(config.columns),
+        filter=build_cortex_filter(
+            filters,
+            config.columns,
+            exclude_claim_id=exclude_claim_id,
+        ),
+        scoring_config=build_cortex_scoring_config(
+            mode,
+            rerank=rerank,
+        ),
+        limit=limit,
+    )
+    return CortexSearchResult(
+        frame=cortex_results_to_frame(response.results, config.columns),
+        request_id=clean_text(response.request_id),
+    )
 
 
-def cortex_results_to_frame(results: list[dict[str, Any]]) -> pd.DataFrame:
+def cortex_results_to_frame(
+    results: list[dict[str, Any]],
+    columns: ColumnConfig,
+) -> pd.DataFrame:
+    field_by_source = {
+        _column_key(source): field
+        for field, source in (
+            ("claim_id", columns.claim_id),
+            ("description", columns.description),
+            ("damaged_object", columns.damaged_object),
+            ("cause_of_loss", columns.cause_of_loss),
+        )
+    }
+    for _, field, _ in _optional_column_fields():
+        source = getattr(columns, field)
+        if source:
+            field_by_source[_column_key(source)] = field
+
     rows = []
     for rank, source_row in enumerate(results, start=1):
         row = {
-            clean_text(key).casefold(): value
+            field_by_source.get(_column_key(key), _column_key(key)): value
             for key, value in source_row.items()
-            if clean_text(key).casefold() != "@scores"
+            if _column_key(key) != "@scores"
         }
         scores = _casefold_mapping(source_row.get("@scores") or source_row.get("@SCORES") or {})
         row["claim_id"] = clean_text(row.get("claim_id"))
-        row["claim_description"] = clean_text(row.get("claim_description"))
+        row["description"] = clean_text(row.get("description"))
         row["cortex_rank"] = rank
         for source_name, target_name in (
             ("cosine_similarity", "cortex_cosine_similarity"),
@@ -229,10 +265,7 @@ def build_cortex_facets_query(config: AppConfig) -> str:
 
 def load_cortex_facets(config: AppConfig) -> CortexFacets:
     session = create_snowflake_session()
-    try:
-        frame = session.sql(build_cortex_facets_query(config)).to_pandas()
-    finally:
-        session.close()
+    frame = session.sql(build_cortex_facets_query(config)).to_pandas()
     if frame.empty:
         return CortexFacets(options={}, ranges={})
 
@@ -257,7 +290,7 @@ def load_source_claim_search_text(config: AppConfig, claim_id: str) -> str | Non
         raise ValueError("Claim ID cannot be blank")
     claim_column = source_identifier(config.columns.claim_id)
     search_columns = {
-        "claim_description": config.columns.description,
+        "description": config.columns.description,
         "damaged_object": config.columns.damaged_object,
         "cause_of_loss": config.columns.cause_of_loss,
     }
@@ -271,10 +304,7 @@ def load_source_claim_search_text(config: AppConfig, claim_id: str) -> str | Non
         f"WHERE TO_VARCHAR({claim_column}) = ? LIMIT 2"
     )
     session = create_snowflake_session()
-    try:
-        frame = session.sql(query, params=[normalized_id]).to_pandas()
-    finally:
-        session.close()
+    frame = session.sql(query, params=[normalized_id]).to_pandas()
     if frame.empty:
         return None
     if len(frame) > 1:
@@ -297,9 +327,9 @@ def searchable_text_predicate(columns: ColumnConfig) -> str:
 
 
 def create_snowflake_session() -> Any:
-    from snowflake.snowpark import Session
+    import streamlit as st
 
-    return Session.builder.create()
+    return st.connection("snowflake").session()
 
 
 def create_cortex_root(session: Any) -> Any:
@@ -321,6 +351,13 @@ def source_identifier(identifier: str) -> str:
     if SAFE_IDENTIFIER_RE.match(identifier):
         return identifier
     return quote_identifier(identifier)
+
+
+def _column_key(identifier: Any) -> str:
+    value = clean_text(identifier)
+    if value.startswith('"') and value.endswith('"'):
+        value = value[1:-1].replace('""', '"')
+    return value.casefold()
 
 
 def _optional_column_fields() -> list[tuple[str, str, bool]]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from src.config import AppConfig, CortexSearchConfig
+from src.config import AppConfig, ColumnConfig, CortexSearchConfig
 from src.cortex_search import CortexFacets, CortexSearchResult
 
 
@@ -16,6 +16,12 @@ def run_streamlit_app(config) -> None:
 def make_app_config() -> AppConfig:
     return AppConfig(
         snowflake_table="CLAIMS",
+        columns=ColumnConfig(
+            claim_id="claim_id",
+            description="claim_description",
+            damaged_object="damaged_object",
+            cause_of_loss="cause_of_loss",
+        ),
         cortex_search=CortexSearchConfig(
             database="CLAIMS_DB",
             schema="SEARCH",
@@ -72,7 +78,7 @@ def test_streamlit_runs_cortex_search(monkeypatch) -> None:
                     [
                         {
                             "claim_id": "C-2",
-                            "claim_description": "Pipe leakage damaged warehouse stock",
+                            "description": "Pipe leakage damaged warehouse stock",
                             "country": "DE",
                             "cortex_cosine_similarity": 0.82,
                         }
@@ -108,7 +114,10 @@ def test_streamlit_runs_cortex_search(monkeypatch) -> None:
 
 
 def test_streamlit_surfaces_configuration_error() -> None:
-    config = AppConfig(snowflake_table="CLAIMS")
+    config = AppConfig(
+        snowflake_table="CLAIMS",
+        columns=make_app_config().columns,
+    )
 
     app = AppTest.from_function(run_streamlit_app, args=(config,))
     app.run(timeout=60)

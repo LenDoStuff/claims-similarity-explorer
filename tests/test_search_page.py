@@ -9,7 +9,7 @@ def test_result_card_renders_cortex_result_without_empty_metadata_sections() -> 
     row = pd.Series(
         {
             "claim_id": "1",
-            "claim_description": "Pipe leak in building.",
+            "description": "Pipe leak in building.",
         }
     )
 
@@ -27,7 +27,7 @@ def test_result_card_renders_only_cortex_score_details() -> None:
     row = pd.Series(
         {
             "claim_id": "1",
-            "claim_description": "Pipe leak in building.",
+            "description": "Pipe leak in building.",
             "cortex_cosine_similarity": 0.879,
             "cortex_text_match": 1.4,
             "cortex_reranker_score": 0.915,
@@ -48,7 +48,7 @@ def test_result_card_renders_only_cortex_score_details() -> None:
 def test_result_description_falls_back_to_other_search_fields() -> None:
     row = pd.Series(
         {
-            "claim_description": "",
+            "description": "",
             "cause_of_loss": "Pipe leakage",
             "damaged_object": "Warehouse stock",
         }

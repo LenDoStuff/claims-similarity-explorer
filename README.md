@@ -14,20 +14,14 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
-## Snowflake Connection
+## Local Snowflake Connection
 
-The application uses Snowpark's default Snowflake connection. Credentials are not stored in this repository.
+The application uses Streamlit's Snowflake connection. Credentials are not stored in this repository.
 
-On Windows, define the connection in:
-
-```text
-C:\Users\<username>\AppData\Local\Snowflake\connections.toml
-```
-
-For example:
+For local development, create `.streamlit/secrets.toml`:
 
 ```toml
-[claims]
+[connections.snowflake]
 account = "my_account"
 user = "my_user"
 password = "my_password"
@@ -37,15 +31,7 @@ database = "CLAIMS_DB"
 schema = "SEARCH"
 ```
 
-Set the default connection in:
-
-```text
-C:\Users\<username>\AppData\Local\Snowflake\config.toml
-```
-
-```toml
-default_connection_name = "claims"
-```
+In Streamlit in Snowflake, `st.connection("snowflake")` uses the app's managed Snowflake session, so no credentials or Cortex endpoint are required in the deployed container.
 
 ## Application Configuration
 
@@ -78,6 +64,8 @@ policy_type = "policy_type"
 
 `claim_id`, `description`, `damaged_object`, and `cause_of_loss` are required. Other mappings can be blank when the corresponding metadata is unavailable.
 
+These mappings are the single source of truth for source SQL and Cortex Search column, index, primary-key, and filter names. The application does not infer missing column names. After changing a mapping, recreate the Cortex Search service with the setup notebook so its indexed columns match the configuration.
+
 ## Cortex Search Service
 
 Run `notebooks/cortex_search_setup.ipynb` to create and validate the service. The notebook:
@@ -96,7 +84,7 @@ The application role needs:
 - `USAGE` on the Cortex Search service;
 - `SELECT` on the source table for filter facets and existing-claim lookup.
 
-## Run
+## Run Locally
 
 ```powershell
 python -m streamlit run app/streamlit_app.py
@@ -110,6 +98,56 @@ The application provides:
 - optional Snowflake managed reranking;
 - categorical and numeric filters;
 - result cards with claim metadata and available Cortex score components.
+
+## Deploy to Streamlit in Snowflake
+
+The repository includes `snowflake.yml` for the Python 3.11 container runtime. Install Snowflake CLI 3.14 or later and configure a connection whose role, database, and schema should own the Streamlit app. No Dockerfile, keyring, Cortex endpoint, or Snowflake credentials inside the deployed container are required.
+
+Before deployment, fill in the Cortex Search service and column mappings in `app_config.toml`. The service must expose the configured columns:
+
+```toml
+[cortex_search]
+database = "CLAIMS_DB"
+schema = "SEARCH"
+service = "CLAIMS_SERVICE"
+```
+
+The deployment requires three existing Snowflake resources:
+
+- `STREAMLIT_QUERY_WAREHOUSE`: warehouse used for the app's Snowflake queries;
+- `STREAMLIT_COMPUTE_POOL`: compute pool that runs the container;
+- `STREAMLIT_PYPI_EAI`: external access integration that lets the container install the dependencies from `pyproject.toml` through PyPI.
+
+`STREAMLIT_PYPI_EAI` is the name of a Snowflake object, not an API key, endpoint, or secret. An account administrator can create it once using Snowflake's managed PyPI network rule:
+
+```sql
+USE ROLE ACCOUNTADMIN;
+
+CREATE OR REPLACE EXTERNAL ACCESS INTEGRATION PYPI_ACCESS_INTEGRATION
+  ALLOWED_NETWORK_RULES = (SNOWFLAKE.EXTERNAL_ACCESS.PYPI_RULE)
+  ENABLED = TRUE;
+
+GRANT USAGE ON INTEGRATION PYPI_ACCESS_INTEGRATION
+  TO ROLE YOUR_STREAMLIT_DEPLOYMENT_ROLE;
+```
+
+Set the account-specific resource names before deploying:
+
+```powershell
+$env:STREAMLIT_QUERY_WAREHOUSE = "CLAIMS_APP_WH"
+$env:STREAMLIT_COMPUTE_POOL = "STREAMLIT_COMPUTE_POOL"
+$env:STREAMLIT_PYPI_EAI = "PYPI_ACCESS_INTEGRATION"
+```
+
+These environment variables are read locally by Snowflake CLI to resolve `snowflake.yml`; they are not application credentials. The deployment role needs `CREATE STREAMLIT` on the target schema and `USAGE` on the target database, schema, query warehouse, compute pool, and PyPI external access integration. The app owner role also needs the Cortex Search and source-table privileges listed above.
+
+Deploy from the repository root:
+
+```powershell
+snow streamlit deploy claims_search --replace --prune --open
+```
+
+The PyPI integration is used only to install dependencies. At runtime, the application obtains its managed Snowflake session with `st.connection("snowflake").session()`. If the app later needs credentials for an external API, store them as Snowflake secret objects and expose them through `st.secrets`; do not deploy `.streamlit/secrets.toml` or add `keyring`.
 
 ## Tests
 

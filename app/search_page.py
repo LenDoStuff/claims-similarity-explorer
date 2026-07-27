@@ -264,7 +264,7 @@ def score_details_html(row: pd.Series) -> str:
 
 
 def result_description(row: pd.Series) -> str:
-    description = clean_text(row.get("claim_description"))
+    description = clean_text(row.get("description"))
     if description:
         return description
     return " | ".join(

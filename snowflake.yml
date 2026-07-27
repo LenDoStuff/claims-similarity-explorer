@@ -1,0 +1,26 @@
+definition_version: 2
+
+env:
+  STREAMLIT_QUERY_WAREHOUSE: CLAIMS_APP_WH
+  STREAMLIT_COMPUTE_POOL: STREAMLIT_COMPUTE_POOL
+  STREAMLIT_PYPI_EAI: PYPI_ACCESS_INTEGRATION
+
+entities:
+  claims_search:
+    type: streamlit
+    identifier: claims_search
+    query_warehouse: <% ctx.env.STREAMLIT_QUERY_WAREHOUSE %>
+    compute_pool: <% ctx.env.STREAMLIT_COMPUTE_POOL %>
+    runtime_name: SYSTEM$ST_CONTAINER_RUNTIME_PY3_11
+    main_file: app/streamlit_app.py
+    external_access_integrations:
+      - <% ctx.env.STREAMLIT_PYPI_EAI %>
+    artifacts:
+      - src: app/*.py
+        dest: app/
+      - src: src/*.py
+        dest: src/
+      - .streamlit/config.toml
+      - app_config.toml
+      - pyproject.toml
+      - README.md

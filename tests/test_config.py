@@ -8,6 +8,10 @@ from src.config import AppConfig, ColumnConfig, CortexSearchConfig
 def test_column_config_allows_blank_optional_mappings() -> None:
     columns = ColumnConfig.from_mapping(
         {
+            "claim_id": "ID",
+            "description": "TEXT",
+            "damaged_object": "OBJECT",
+            "cause_of_loss": "CAUSE",
             "line_of_business": "",
             "claim_type": "",
         }
@@ -16,6 +20,17 @@ def test_column_config_allows_blank_optional_mappings() -> None:
     columns.validate_required()
     assert columns.line_of_business == ""
     assert columns.claim_type == ""
+    assert columns.country == ""
+
+
+def test_column_config_does_not_invent_missing_required_mappings() -> None:
+    columns = ColumnConfig.from_mapping({"claim_id": "ID"})
+
+    with pytest.raises(
+        ValueError,
+        match="columns.description, columns.cause_of_loss, columns.damaged_object",
+    ):
+        columns.validate_required()
 
 
 def test_app_config_reads_snowflake_service_and_columns(monkeypatch, tmp_path) -> None:
