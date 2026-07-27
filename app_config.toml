@@ -1,6 +1,10 @@
 [snowflake]
 table = "SCHADEN"
-row_limit = 1000
+
+[cortex_search]
+database = ""
+schema = ""
+service = ""
 
 [columns]
 claim_id = "claim_id"

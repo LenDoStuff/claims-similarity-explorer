@@ -1,27 +1,18 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.pytest_tmp/
 .mypy_cache/
 .ruff_cache/
+.cache/
 .venv/
 venv/
 env/
 
 .env
 .env.*
+snowflake.local.yml
 
-chroma_db/
-artifacts/*
-!artifacts/.gitkeep
 logs/
-
-models/embeddings/*
-!models/embeddings/multilingual-e5-small/
-!models/embeddings/multilingual-e5-small/**
-models/rerankers/*
-!models/rerankers/mmarco-mMiniLMv2-L12-H384-v1/
-!models/rerankers/mmarco-mMiniLMv2-L12-H384-v1/**
-models/rerankers/**/pytorch_model.bin
-models/**/.cache/
 
 .streamlit/secrets.toml

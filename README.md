@@ -1,63 +1,50 @@
-# Claims Similarity Explorer
+# Claims Search
 
-Python + Streamlit MVP for local semantic search and exploratory clustering of insurance claims.
+Streamlit application for searching insurance claims with Snowflake Cortex Search.
 
-Snowflake is the source for ingestion only, accessed with Snowpark Python. After indexing, the app reads claim documents, embeddings, and metadata from local persistent ChromaDB.
+The application queries a configured Cortex Search service directly. It supports claim-description, damaged-object, and cause-of-loss search with Keyword, Semantic, and Hybrid modes plus Snowflake's managed reranker.
 
 ## Setup
+
+Create an environment and install the project:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -e ".[dev]"
 ```
 
-The public repository includes the smallest local embedding model and the local reranker:
+## Local Snowflake Connection
 
-```text
-models/embeddings/multilingual-e5-small/
-models/rerankers/mmarco-mMiniLMv2-L12-H384-v1/
-```
+The application uses Streamlit's Snowflake connection. Credentials are not stored in this repository.
 
-The app scans `models/embeddings/` and `models/rerankers/` at startup. Add another local model folder there and it appears in Streamlit without changing code. Model scanning does not load weights; weights are loaded only for indexing, search, or reranking. The app expects local Sentence Transformers models and does not call an external embedding or reranking API at runtime.
-
-## Snowflake Connection
-
-The app connects with Snowpark using Snowflake's native local connection files. It does not read Snowflake credentials from the repo.
-
-On Windows, keep credentials in:
+For local development, create `.streamlit/secrets.toml`:
 
 ```toml
-# C:\Users\<username>\AppData\Local\Snowflake\connections.toml
-[myconnection]
-account = "myorganization-myaccount"
-user = "jdoe"
-password = "..."
-warehouse = "COMPUTE_WH"
-database = "CLAIMS"
-schema = "CLAIMS_META"
-role = "..."
+[connections.snowflake]
+account = "my_account"
+user = "my_user"
+password = "my_password"
+role = "CLAIMS_APP_ROLE"
+warehouse = "CLAIMS_WH"
+database = "CLAIMS_DB"
+schema = "SEARCH"
 ```
 
-Set the default connection in the Snowflake config file:
+In Streamlit in Snowflake, `st.connection("snowflake")` uses the app's managed Snowflake session, so no credentials or Cortex endpoint are required in the deployed container.
 
-```toml
-# C:\Users\<username>\AppData\Local\Snowflake\config.toml
-default_connection_name = "myconnection"
-```
+## Application Configuration
 
-Snowpark creates sessions with:
-
-```python
-Session.builder.create()
-```
-
-The table and column mapping live in the tracked repo file `app_config.toml`:
+Set the source table, Cortex Search service, and source-column mappings in `app_config.toml`:
 
 ```toml
 [snowflake]
-table = "SCHADEN"
-row_limit = 1000
+table = "CLAIMS"
+
+[cortex_search]
+database = "CLAIMS_DB"
+schema = "SEARCH"
+service = "CLAIMS_SERVICE"
 
 [columns]
 claim_id = "claim_id"
@@ -75,67 +62,95 @@ currency = "currency"
 policy_type = "policy_type"
 ```
 
-Only `claim_id` and `description` are required. Set any optional metadata mapping to an empty string to skip selecting, embedding, filtering, and rendering that field. `row_limit` is optional; when set, indexing uses `SAMPLE (N ROWS)` to load a random Snowflake subset instead of the full table.
+`claim_id`, `description`, `damaged_object`, and `cause_of_loss` are required. Other mappings can be blank when the corresponding metadata is unavailable.
 
-## Build the Local Index
+These mappings are the single source of truth for source SQL and Cortex Search column, index, primary-key, and filter names. The application does not infer missing column names. After changing a mapping, recreate the Cortex Search service with the setup notebook so its indexed columns match the configuration.
 
-```powershell
-python scripts/build_chroma_index.py
-```
+## Cortex Search Service
 
-This loads Snowflake rows, hashes the prepared records and selected model folder, then reuses an existing matching Chroma collection or builds a new versioned collection:
+Run `notebooks/cortex_search_setup.ipynb` to create and validate the service. The notebook:
 
-- Loads selected columns from Snowflake through Snowpark Python, using `snowflake.row_limit` when configured.
-- Cleans claim text.
-- Builds event-focused embedding text.
-- Embeds with `models/embeddings/multilingual-e5-small/` by default.
-- Persists records to `chroma_db/`.
-- Writes the active per-model manifest, for example `artifacts/index_manifest_multilingual_e5_small.json`.
+- creates text and vector indexes for claim description, damaged object, and cause of loss;
+- defines `claim_id` as the primary key;
+- grants the application role access to the service;
+- validates REST, SQL preview, and Python API queries;
+- prints the `[cortex_search]` configuration block for `app_config.toml`.
 
-To build the index with another local embedding model, place it under `models/embeddings/` and pass the folder name:
+Creating and retaining a Cortex Search service incurs Snowflake embedding, refresh, serving, and storage costs.
 
-```powershell
-python scripts/build_chroma_index.py --model-key multilingual-e5-base
-python scripts/build_chroma_index.py --model-key multilingual-e5-large
-```
+The application role needs:
 
-Search uses the active manifest for the selected embedding model. If the same Snowflake rows and model fingerprint are indexed again, embedding is skipped and the existing Chroma collection is reused.
+- `USAGE` on the service database and schema;
+- `USAGE` on the Cortex Search service;
+- `SELECT` on the source table for filter facets and existing-claim lookup.
 
-The same indexing flow is available in Streamlit on the `Index Setup` tab. Indexing only runs after clicking `Load or refresh index`; the app does not rebuild Chroma on startup.
-
-## Build Clusters
+## Run Locally
 
 ```powershell
-python scripts/build_clusters.py --clusters 12
+python -m streamlit run app/streamlit_app.py
 ```
 
-This reads embeddings from the active Chroma collection for the selected embedding model, assigns KMeans cluster IDs, updates Chroma metadata, and writes per-model cluster artifacts.
+The application provides:
 
-## Run the App
+- search by free text or existing claim ID;
+- selectable claim description, damaged object, or cause of loss search;
+- Keyword, Semantic, and Hybrid retrieval;
+- optional Snowflake managed reranking;
+- categorical and numeric filters;
+- result cards with claim metadata and available Cortex score components.
+
+## Deploy to Streamlit in Snowflake
+
+The repository includes `snowflake.yml` for the Python 3.11 container runtime. Install Snowflake CLI 3.14 or later and configure a connection whose role, database, and schema should own the Streamlit app. No Dockerfile, keyring, Cortex endpoint, or Snowflake credentials inside the deployed container are required.
+
+Before deployment, fill in the Cortex Search service and column mappings in `app_config.toml`. The service must expose the configured columns:
+
+```toml
+[cortex_search]
+database = "CLAIMS_DB"
+schema = "SEARCH"
+service = "CLAIMS_SERVICE"
+```
+
+The deployment requires three existing Snowflake resources:
+
+- `STREAMLIT_QUERY_WAREHOUSE`: warehouse used for the app's Snowflake queries;
+- `STREAMLIT_COMPUTE_POOL`: compute pool that runs the container;
+- `STREAMLIT_PYPI_EAI`: external access integration that lets the container install the dependencies from `pyproject.toml` through PyPI.
+
+`STREAMLIT_PYPI_EAI` is the name of a Snowflake object, not an API key, endpoint, or secret. An account administrator can create it once using Snowflake's managed PyPI network rule:
+
+```sql
+USE ROLE ACCOUNTADMIN;
+
+CREATE OR REPLACE EXTERNAL ACCESS INTEGRATION PYPI_ACCESS_INTEGRATION
+  ALLOWED_NETWORK_RULES = (SNOWFLAKE.EXTERNAL_ACCESS.PYPI_RULE)
+  ENABLED = TRUE;
+
+GRANT USAGE ON INTEGRATION PYPI_ACCESS_INTEGRATION
+  TO ROLE YOUR_STREAMLIT_DEPLOYMENT_ROLE;
+```
+
+Set the account-specific resource names before deploying:
 
 ```powershell
-streamlit run app/streamlit_app.py
+$env:STREAMLIT_QUERY_WAREHOUSE = "CLAIMS_APP_WH"
+$env:STREAMLIT_COMPUTE_POOL = "STREAMLIT_COMPUTE_POOL"
+$env:STREAMLIT_PYPI_EAI = "PYPI_ACCESS_INTEGRATION"
 ```
 
-Pages:
+These environment variables are read locally by Snowflake CLI to resolve `snowflake.yml`; they are not application credentials. The deployment role needs `CREATE STREAMLIT` on the target schema and `USAGE` on the target database, schema, query warehouse, compute pool, and PyPI external access integration. The app owner role also needs the Cortex Search and source-table privileges listed above.
 
-- Index Setup
-- Similar Claims Search
-- Cluster Explorer
-- Data & Embedding Diagnostics
+Deploy from the repository root:
 
-The embedding model dropdown switches between local models with active hash-based manifests. The search page supports semantic, BM25, and hybrid retrieval modes, plus optional local cross-encoder reranking. The diagnostics page includes a local smoke-test button for the active embedding model.
+```powershell
+snow streamlit deploy claims_search --replace --prune --open
+```
+
+The PyPI integration is used only to install dependencies. At runtime, the application obtains its managed Snowflake session with `st.connection("snowflake").session()`. If the app later needs credentials for an external API, store them as Snowflake secret objects and expose them through `st.secrets`; do not deploy `.streamlit/secrets.toml` or add `keyring`.
 
 ## Tests
 
 ```powershell
-pytest
+python -m pytest
 ```
-
-## Notes
-
-- Claims with blank descriptions are excluded from semantic indexing and counted in diagnostics.
-- Claim ID, handler-like fields, payment amounts, reserve amounts, and statuses are metadata, not embedding text.
-- BM25 and cross-encoder reranking are local experiment options for comparing search setups.
-- Cross-encoder reranking may be slower on CPU.
-- KMeans clusters are exploratory and should not be treated as authoritative business classifications.
